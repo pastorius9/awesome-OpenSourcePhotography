@@ -58,6 +58,9 @@ export class Post {
     this.dofSrc = rt(hw, hh);
     this.dof = rt(hw, hh);
     this.dof2 = rt(hw, hh);
+    // the near field (in front of the focus): premultiplied colour and coverage, composited over everything behind
+    this.dofN = rt(hw, hh);
+    this.dofN2 = rt(hw, hh);
     this.hdr = rt(W, H);
     this.accum = full ? rt(W, H) : null;
     // motion vectors (px over the shutter) and their 16 px tile maxima, for the shutter-gap filter
@@ -92,7 +95,7 @@ export class Post {
     this._mk();
     const prev = renderer.getRenderTarget();
     renderer.setClearColor(0x000000, 0);
-    this.targets = [this.scene, ...this.ao, ...this.vol, this.dofSrc, this.dof, this.dof2, this.hdr, this.accum, this.vel, ...this.tile, this.gap, ...this.bloom, ...this.bloomUp, this.out, this.cloud].filter(Boolean);
+    this.targets = [this.scene, ...this.ao, ...this.vol, this.dofSrc, this.dof, this.dof2, this.dofN, this.dofN2, this.hdr, this.accum, this.vel, ...this.tile, this.gap, ...this.bloom, ...this.bloomUp, this.out, this.cloud].filter(Boolean);
     for (const t of this.targets) { renderer.setRenderTarget(t); renderer.clear(); }
     renderer.setRenderTarget(prev);
   }
@@ -313,15 +316,22 @@ export class Post {
         float z = linDepth(d);
         gl_FragColor = vec4(min(c, vec3(4000.0)), coc(z) * 0.5);
       }`, { ...cam, ...this._fogU(), tColor: U(null), tDepth: U(null), tAO: U(null), tVol: U(null), tCloud: U(null), cloudOn: U(0), aoStrength: U(1), fogDensity: U(0), volOn: U(0), fogColor: U(new THREE.Color()), halfPx: U(new THREE.Vector2()), focus: U(50), fstop: U(2.8), focal: U(5), sensor: U(2.4), maxCoc: U(20), resY: U(1080) });
-    // ── bokeh gather (half resolution, CoC in half-res pixels) ──
-    this.mGather = this._mat(/* glsl */`
+    // ── bokeh gather (half resolution, CoC in half-res pixels), in two layers ──
+    // far field: what is at or behind the focus, scatter-as-gather (a sample counts where its own disc reaches);
+    // near field: what is in front of the focus, scattered over everything behind it with its coverage as alpha,
+    // so a defocused foreground edge is a soft, see-through veil rather than a cut-out. Behind a near object the
+    // far field is filled in from the far samples around it (the background its veil lets through).
+    const gatherSrc = (near) => /* glsl */`
       uniform sampler2D tSrc; uniform vec2 px; uniform float maxR, frame;
       varying vec2 vUv;
       float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + frame * 0.137) * 43758.5453); }
+      // how much of a sample belongs to the near field: in front of the focus by more than ~1.5 half-res px of CoC
+      float nearOf(float coc){ return smoothstep(1.5, 3.0, -coc); }
       void main(){
         vec4 c0 = texture2D(tSrc, vUv);
-        float r0 = abs(c0.a);
-        vec3 acc = vec3(0.0); float wsum = 0.0; float fg = 0.0, fgw = 0.0;
+        float r0 = abs(c0.a), n0 = nearOf(c0.a);
+        vec3 acc = vec3(0.0); float wsum = 0.0;
+        vec3 ext = vec3(0.0); float ew = 0.0;
         // two sample sets: a dense inner disc (resolves the spread of slightly defocused edges without noise)
         // and an outer annulus up to the maximum radius; each sample is weighted by the area it represents
         const int NI = 24; const int NO = 64;
@@ -338,26 +348,38 @@ export class Post {
           float th = fi * 2.399963 + rot + (inner ? 0.0 : 1.3);
           vec2 off = vec2(cos(th), sin(th)) * r;
           vec4 s = texture2D(tSrc, vUv + off * px);
-          float rs = abs(s.a);
+          float rs = abs(s.a), ns = nearOf(s.a);
+${near ? `
+          // its disc reaches the centre: it covers it (summed over a uniform disc the weights come to 1)
+          float w = ns * clamp(rs - r + 1.0, 0.0, 1.0) * a / max(rs * rs, 1.0);
+          acc += s.rgb * w; wsum += w;` : `
           // background samples may not spread over sharper foreground pixels
-          if (s.a > c0.a) rs = min(rs, max(r0, 0.0) + 1.0);
-          float cover = clamp(rs - r + 1.0, 0.0, 1.0);
-          float w = cover * a / max(rs * rs, 1.0);
+          float rf = rs;
+          if (s.a > c0.a) rf = min(rf, max(r0, 0.0) + 1.0);
+          float w = (1.0 - ns) * clamp(rf - r + 1.0, 0.0, 1.0) * a / max(rf * rf, 1.0);
           acc += s.rgb * w; wsum += w;
-          if (s.a < -1.0) { fg += cover * a; }
-          fgw += a;
+          ext += s.rgb * (1.0 - ns) * a; ew += (1.0 - ns) * a;`}
         }
         // include the centre sample
         float wc = aIn / max(r0 * r0, 1.0);
-        acc += c0.rgb * wc; wsum += wc;
-        gl_FragColor = vec4(acc / wsum, clamp(fg / fgw * 3.0, 0.0, 1.0));
-      }`, { tSrc: U(null), px: U(new THREE.Vector2()), maxR: U(11), frame: U(0) });
+${near ? `
+        acc += c0.rgb * wc * n0; wsum += wc * n0;
+        float al = min(wsum, 1.0);
+        gl_FragColor = vec4(wsum > 1e-6 ? acc / wsum * al : vec3(0.0), al);` : `
+        acc += c0.rgb * wc * (1.0 - n0); wsum += wc * (1.0 - n0);
+        // where no far sample reaches (behind a near object), the far samples around stand in for the hidden background
+        vec3 far = (acc + ext * 1e-5) / max(wsum + ew * 1e-5, 1e-12);
+        gl_FragColor = vec4(wsum + ew > 1e-9 ? far : c0.rgb, 0.0);`}
+      }`;
+    const gU = () => ({ tSrc: U(null), px: U(new THREE.Vector2()), maxR: U(11), frame: U(0) });
+    this.mGather = this._mat(gatherSrc(false), gU());
+    this.mGatherN = this._mat(gatherSrc(true), gU());
     // ── 3x3 CoC-aware tent filter on the gathered blur (removes the residual sampling noise) ──
     this.mDofFilter = this._mat(/* glsl */`
-      uniform sampler2D tDof, tSrc; uniform vec2 px; varying vec2 vUv;
+      uniform sampler2D tDof, tSrc; uniform vec2 px; uniform float plain; varying vec2 vUv;
       void main(){
         float c0 = texture2D(tSrc, vUv).a;
-        float sig = max(0.5, abs(c0) * 0.3);
+        float sig = plain > 0.5 ? 1e6 : max(0.5, abs(c0) * 0.3);
         vec4 acc = vec4(0.0); float ws = 0.0;
         for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
           vec2 uv = vUv + vec2(float(i), float(j)) * px;
@@ -366,10 +388,10 @@ export class Post {
           acc += texture2D(tDof, uv) * w; ws += w;
         }
         gl_FragColor = acc / ws;
-      }`, { tDof: U(null), tSrc: U(null), px: U(new THREE.Vector2()) });
+      }`, { tDof: U(null), tSrc: U(null), px: U(new THREE.Vector2()), plain: U(0) });
     // ── combine full-res sharp with half-res blur ──
     this.mCombine = this._mat(COMMON + FOG + cocFn + /* glsl */`
-      uniform sampler2D tColor, tDepth, tAO, tVol, tDof, tSrc, tCloud; uniform float aoStrength, fogDensity, volOn, cloudOn; uniform vec3 fogColor; uniform vec2 halfRes;
+      uniform sampler2D tColor, tDepth, tAO, tVol, tDof, tDofN, tSrc, tCloud; uniform float aoStrength, fogDensity, volOn, cloudOn; uniform vec3 fogColor; uniform vec2 halfRes;
       varying vec2 vUv;
       // depth-aware upsampling of the half-resolution clouds
       vec4 cloudUp(vec2 uv, float zc){
@@ -413,10 +435,11 @@ export class Post {
           acc += texture2D(tDof, uv).rgb * w; ws += w;
         }
         vec3 blur = acc / max(ws, 1e-6);
-        float fgA = texture2D(tDof, vUv).a;
-        float k = max(smoothstep(0.6, 2.2, r), fgA);
-        gl_FragColor = vec4(mix(c, blur, k), 1.0);
-      }`, { ...cam, ...this._fogU(), tColor: U(null), tDepth: U(null), tAO: U(null), tVol: U(null), tDof: U(null), tSrc: U(null), tCloud: U(null), cloudOn: U(0), halfRes: U(new THREE.Vector2()), aoStrength: U(1), fogDensity: U(0), volOn: U(0), fogColor: U(new THREE.Color()), focus: U(50), fstop: U(2.8), focal: U(5), sensor: U(2.4), maxCoc: U(20), resY: U(1080) });
+        vec3 res = mix(c, blur, smoothstep(0.6, 2.2, r));
+        // the near field over it (premultiplied, smooth: plain bilinear upsampling)
+        vec4 nl = texture2D(tDofN, vUv);
+        gl_FragColor = vec4(res * (1.0 - nl.a) + nl.rgb, 1.0);
+      }`, { ...cam, ...this._fogU(), tColor: U(null), tDepth: U(null), tAO: U(null), tVol: U(null), tDof: U(null), tDofN: U(null), tSrc: U(null), tCloud: U(null), cloudOn: U(0), halfRes: U(new THREE.Vector2()), aoStrength: U(1), fogDensity: U(0), volOn: U(0), fogColor: U(new THREE.Color()), focus: U(50), fstop: U(2.8), focal: U(5), sensor: U(2.4), maxCoc: U(20), resY: U(1080) });
     // ── bloom (13-tap downsample, tent upsample) ──
     this.mDown = this._mat(/* glsl */`
       uniform sampler2D tSrc; uniform vec2 px; uniform float first; varying vec2 vUv;
@@ -591,14 +614,17 @@ export class Post {
     pr.halfPx.value.set(1 / W, 1 / H); setCoc(pr); fogSet(pr);
     pr.cloudOn.value = cloudOn; pr.tCloud.value = this.cloud.texture;
     this.pass(this.mPrep, this.dofSrc);
-    const ga = this.mGather.uniforms;
-    ga.tSrc.value = this.dofSrc.texture; ga.px.value.set(1 / this.dofSrc.width, 1 / this.dofSrc.height); ga.maxR.value = P.maxCoc * 0.5 + 0.5; ga.frame.value = P.frame;
-    this.pass(this.mGather, this.dof);
+    for (const [m, t] of [[this.mGather, this.dof], [this.mGatherN, this.dofN]]) {
+      const ga = m.uniforms;
+      ga.tSrc.value = this.dofSrc.texture; ga.px.value.set(1 / this.dofSrc.width, 1 / this.dofSrc.height); ga.maxR.value = P.maxCoc * 0.5 + 0.5; ga.frame.value = P.frame;
+      this.pass(m, t);
+    }
     const df = this.mDofFilter.uniforms;
-    df.tDof.value = this.dof.texture; df.tSrc.value = this.dofSrc.texture; df.px.value.set(1 / this.dof.width, 1 / this.dof.height);
-    this.pass(this.mDofFilter, this.dof2);
+    df.tSrc.value = this.dofSrc.texture; df.px.value.set(1 / this.dof.width, 1 / this.dof.height);
+    df.tDof.value = this.dof.texture; df.plain.value = 0; this.pass(this.mDofFilter, this.dof2);
+    df.tDof.value = this.dofN.texture; df.plain.value = 1; this.pass(this.mDofFilter, this.dofN2);
     const co = this.mCombine.uniforms;
-    co.tColor.value = color; co.tDepth.value = depth; co.tAO.value = this.ao[0].texture; co.tVol.value = this.vol[0].texture; co.tDof.value = this.dof2.texture;
+    co.tColor.value = color; co.tDepth.value = depth; co.tAO.value = this.ao[0].texture; co.tVol.value = this.vol[0].texture; co.tDof.value = this.dof2.texture; co.tDofN.value = this.dofN2.texture;
     co.tSrc.value = this.dofSrc.texture; co.halfRes.value.set(this.dofSrc.width, this.dofSrc.height);
     co.aoStrength.value = P.aoStrength; co.fogDensity.value = P.fogDensity; co.volOn.value = volOn; co.fogColor.value.copy(P.fogColor); setCoc(co); fogSet(co);
     co.cloudOn.value = cloudOn; co.tCloud.value = this.cloud.texture;
