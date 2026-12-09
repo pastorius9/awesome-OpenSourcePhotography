@@ -3,6 +3,7 @@
 // by one and sail off on the wind.
 import * as THREE from 'three';
 import { lin, tubeGeo } from './props.js';
+import { OVL_LAYER } from '../post.js';
 
 const TAU = Math.PI * 2;
 function pappusTexture() {
@@ -57,7 +58,13 @@ export function buildDandelion({ pos = [-300, 0, 1550], gustAt = 46.7, wind = [-
   const achenes = new THREE.InstancedMesh(acheneG, new THREE.MeshStandardMaterial({ color: lin(0.30, 0.20, 0.10), roughness: 0.6 }), n);
   const beaks = new THREE.InstancedMesh(beakG, new THREE.MeshStandardMaterial({ color: lin(0.85, 0.84, 0.78), roughness: 0.5 }), n);
   const papMat = new THREE.MeshStandardMaterial({ map: pappusTexture(), color: 0xffffff, roughness: 0.6, transparent: true, alphaToCoverage: true, side: THREE.DoubleSide, depthWrite: true, emissive: new THREE.Color(0.32, 0.31, 0.29) });
+  // the pappus is see-through: it is drawn in the overlay pass, after the depth of field (see post.js), so that what
+  // shows through it is the blurred background, not a sharp one; a second output carries its depth (a/z, a)
+  papMat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = 'layout(location = 1) out highp vec4 ovZ;\n' + sh.fragmentShader.replace(/\}\s*$/, '\tovZ = vec4(1.0 / max(vViewPosition.z, 1e-6), 1.0, 0.0, gl_FragColor.a);\n}\n');
+  };
   const paps = new THREE.InstancedMesh(papG, papMat, n);
+  paps.layers.set(OVL_LAYER); paps.userData.overlay = true;
   for (const im of [achenes, beaks, paps]) { im.castShadow = false; im.receiveShadow = false; im.frustumCulled = false; group.add(im); }
   const seeds = dirs.map((d) => ({ d, t0: gustAt + rnd() * 1.6 * (0.4 + 0.6 * (1 - (d.dot(new THREE.Vector3(...wind).normalize()) * 0.5 + 0.5))), v: 0.7 + rnd() * 0.8, up: 0.15 + rnd() * 0.35, sp: rnd() * TAU, tw: (rnd() - 0.5) * 3 }));
   const W = new THREE.Vector3(...wind).normalize();

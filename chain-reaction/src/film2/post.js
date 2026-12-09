@@ -38,6 +38,10 @@ const FOG = /* glsl */`
   }
 `;
 
+// objects with userData.overlay (thin, see-through: the dandelion's pappus) live on this layer only: they are drawn
+// after the depth of field, over the blurred scene, with their own defocus (see _renderOverlay)
+export const OVL_LAYER = 5;
+
 function rt(w, h, { type = THREE.HalfFloatType, samples = 0, depth = false, filter = THREE.LinearFilter } = {}) {
   const r = new THREE.WebGLRenderTarget(w, h, { type, samples, depthBuffer: depth, minFilter: filter, magFilter: filter, colorSpace: THREE.NoColorSpace });
   r.texture.generateMipmaps = false;
@@ -76,6 +80,8 @@ export class Post {
     this.out = rt(W, H, { type: THREE.UnsignedByteType });
     this.cloud = rt(hw, hh);
     this.cloudMat = null;   // a ShaderMaterial (see clouds.js) drawn into this.cloud when params.clouds is set
+    this.msaa = msaa;
+    this.ovl = null;        // overlay targets, made on first use
     const bs = new THREE.DataTexture(new Float32Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType); bs.needsUpdate = true;
     this._blankSky = bs;
     this.quad = new THREE.Mesh(new THREE.BufferGeometry(), null);
@@ -120,6 +126,48 @@ export class Post {
     this.mAccum.blending = THREE.CustomBlending;
     this.mAccum.blendEquation = THREE.AddEquation; this.mAccum.blendSrc = THREE.OneFactor; this.mAccum.blendDst = THREE.OneFactor;
     this.camU = cam;
+    // the same for a premultiplied RGBA layer (the overlay)
+    this.mAccum4 = this._mat(/* glsl */`
+      uniform sampler2D tSrc; uniform float w; varying vec2 vUv;
+      void main(){ vec4 c = min(texture2D(tSrc, vUv), vec4(4000.0)); if (!(c.r == c.r && c.g == c.g && c.b == c.b && c.a == c.a)) c = vec4(0.0); gl_FragColor = c * w; }`, { tSrc: U(null), w: U(1) });
+    this.mAccum4.blending = THREE.CustomBlending;
+    this.mAccum4.blendEquation = THREE.AddEquation; this.mAccum4.blendSrc = THREE.OneFactor; this.mAccum4.blendDst = THREE.OneFactor;
+    // ── overlay: a full-screen triangle drawn first in the overlay pass, writing the scene's depth (so what is
+    // in front of the overlay objects hides them) and no colour ──
+    this.ovlDepth = new THREE.Mesh(this.quad.geometry, new THREE.ShaderMaterial({
+      vertexShader: /* glsl */`void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+      fragmentShader: /* glsl */`uniform sampler2D tDepth; void main(){ gl_FragDepth = texelFetch(tDepth, ivec2(gl_FragCoord.xy), 0).r; }`,
+      uniforms: { tDepth: U(null) }, depthTest: true, depthWrite: true, depthFunc: THREE.AlwaysDepth, colorWrite: false }));
+    this.ovlDepth.frustumCulled = false; this.ovlDepth.renderOrder = -1e9; this.ovlDepth.layers.set(OVL_LAYER);
+    // its defocus: each pixel of the (premultiplied) layer spreads over its own circle of confusion — a uniform disc,
+    // normalised over the pixel grid (nLut) so that a sharp pixel stays exactly itself. tOvZ: (sum of a/z, sum of a).
+    const NL = [];
+    for (let k = 0; k <= 48; k++) {
+      const c = k / 8; let n = 0;
+      for (let y = -6; y <= 6; y++) for (let x = -6; x <= 6; x++) { const r = Math.hypot(x, y); if (r <= 6.5) n += Math.min(1, Math.max(0, c - r + 0.5)); }
+      NL.push(n);
+    }
+    this.mOvlGather = this._mat(/* glsl */`
+      uniform sampler2D tOv, tOvZ; uniform float focus, fstop, focal, sensor, resY; uniform float nLut[49]; uniform vec2 res;
+      // |CoC| radius in full-res pixels from 1/z
+      float cocInv(float iz){ float A = focal / fstop; return abs(A * focal * (1.0 - focus * iz) / (focus - focal)) / sensor * resY * 0.5; }
+      float nOf(float c){ float x = c * 8.0; int i = int(min(floor(x), 47.0)); return mix(nLut[i], nLut[i + 1], x - float(i)); }
+      void main(){
+        ivec2 p = ivec2(gl_FragCoord.xy), mx = ivec2(res) - 1;
+        vec4 acc = vec4(0.0);
+        for (int dy = -6; dy <= 6; dy++) for (int dx = -6; dx <= 6; dx++) {
+          float r = length(vec2(float(dx), float(dy)));
+          if (r > 6.5) continue;
+          ivec2 q = clamp(p + ivec2(dx, dy), ivec2(0), mx);
+          vec4 P = texelFetch(tOv, q, 0);
+          if (P.a < 1e-5) continue;
+          vec2 Z = texelFetch(tOvZ, q, 0).rg;
+          float c = min(cocInv(Z.r / max(Z.g, 1e-9)), 6.0);
+          float w = clamp(c - r + 0.5, 0.0, 1.0);
+          if (w > 0.0) acc += P * (w / nOf(c));
+        }
+        gl_FragColor = acc;
+      }`, { tOv: U(null), tOvZ: U(null), focus: U(1), fstop: U(8), focal: U(0.05), sensor: U(0.024), resY: U(1080), nLut: U(NL), res: U(new THREE.Vector2()) });
     // ── motion vectors: every mesh drawn at the centre pose; its clip positions at shutter open (A) and close (B)
     // come from matrices captured by the caller (object.userData._velA/_velB, instanced meshes: instA/instB)
     this.mVel = new THREE.ShaderMaterial({
@@ -391,7 +439,7 @@ ${near ? `
       }`, { tDof: U(null), tSrc: U(null), px: U(new THREE.Vector2()), plain: U(0) });
     // ── combine full-res sharp with half-res blur ──
     this.mCombine = this._mat(COMMON + FOG + cocFn + /* glsl */`
-      uniform sampler2D tColor, tDepth, tAO, tVol, tDof, tDofN, tSrc, tCloud; uniform float aoStrength, fogDensity, volOn, cloudOn; uniform vec3 fogColor; uniform vec2 halfRes;
+      uniform sampler2D tColor, tDepth, tAO, tVol, tDof, tDofN, tSrc, tCloud, tOvl; uniform float aoStrength, fogDensity, volOn, cloudOn, ovlOn; uniform vec3 fogColor; uniform vec2 halfRes;
       varying vec2 vUv;
       // depth-aware upsampling of the half-resolution clouds
       vec4 cloudUp(vec2 uv, float zc){
@@ -436,10 +484,12 @@ ${near ? `
         }
         vec3 blur = acc / max(ws, 1e-6);
         vec3 res = mix(c, blur, smoothstep(0.6, 2.2, r));
+        // the overlay (premultiplied, already defocused) over what is behind it
+        if (ovlOn > 0.5) { vec4 ov = texture2D(tOvl, vUv); res = res * (1.0 - ov.a) + ov.rgb; }
         // the near field over it (premultiplied, smooth: plain bilinear upsampling)
         vec4 nl = texture2D(tDofN, vUv);
         gl_FragColor = vec4(res * (1.0 - nl.a) + nl.rgb, 1.0);
-      }`, { ...cam, ...this._fogU(), tColor: U(null), tDepth: U(null), tAO: U(null), tVol: U(null), tDof: U(null), tDofN: U(null), tSrc: U(null), tCloud: U(null), cloudOn: U(0), halfRes: U(new THREE.Vector2()), aoStrength: U(1), fogDensity: U(0), volOn: U(0), fogColor: U(new THREE.Color()), focus: U(50), fstop: U(2.8), focal: U(5), sensor: U(2.4), maxCoc: U(20), resY: U(1080) });
+      }`, { ...cam, ...this._fogU(), tColor: U(null), tDepth: U(null), tAO: U(null), tVol: U(null), tDof: U(null), tDofN: U(null), tSrc: U(null), tCloud: U(null), cloudOn: U(0), tOvl: U(null), ovlOn: U(0), halfRes: U(new THREE.Vector2()), aoStrength: U(1), fogDensity: U(0), volOn: U(0), fogColor: U(new THREE.Color()), focus: U(50), fstop: U(2.8), focal: U(5), sensor: U(2.4), maxCoc: U(20), resY: U(1080) });
     // ── bloom (13-tap downsample, tent upsample) ──
     this.mDown = this._mat(/* glsl */`
       uniform sampler2D tSrc; uniform vec2 px; uniform float first; varying vec2 vUv;
@@ -523,8 +573,14 @@ ${near ? `
   render(scene, camera, shadowInfo = null, toScreen = false, sub = null) {
     const r = this.r, P = this.params, W = this.W, H = this.H;
     let color;
+    // overlay objects in view (see OVL_LAYER)
+    let ovlOn = false;
+    scene.traverseVisible((o) => { if (o.userData.overlay) ovlOn = true; });
+    if (ovlOn) { this._ovlInit(); scene.traverse((o) => { if (o.isLight) o.layers.enable(OVL_LAYER); }); }
+    let ovTex = null;
     if (sub && sub.n > 1) {
       r.setRenderTarget(this.accum); r.setClearColor(0x000000, 0); r.clear();
+      if (ovlOn) for (const t of this.ovlAcc) { r.setRenderTarget(t); r.clear(); }
       const ac = r.autoClear;
       for (let k = 0; k < sub.n; k++) {
         sub.set(k);
@@ -535,7 +591,16 @@ ${near ? `
         r.autoClear = false;
         this.pass(this.mAccum, this.accum);
         r.autoClear = ac;
+        if (ovlOn) {
+          this._renderOverlay(scene, camera);
+          const m = this.mAccum4.uniforms; m.w.value = 1 / sub.n;
+          r.autoClear = false;
+          m.tSrc.value = this.ovl.textures[0]; this.pass(this.mAccum4, this.ovlAcc[0]);
+          m.tSrc.value = this.ovl.textures[1]; this.pass(this.mAccum4, this.ovlAcc[1]);
+          r.autoClear = ac;
+        }
       }
+      if (ovlOn) ovTex = [this.ovlAcc[0].texture, this.ovlAcc[1].texture];
       color = this.accum.texture;
       if (sub.vel) {
         // motion vectors at the centre pose (the last sample)
@@ -566,6 +631,7 @@ ${near ? `
       r.setRenderTarget(this.scene);
       r.render(scene, camera);
       color = this.scene.texture;
+      if (ovlOn) { this._renderOverlay(scene, camera); ovTex = [this.ovl.textures[0], this.ovl.textures[1]]; }
     }
     this.camU.cNear.value = camera.near; this.camU.cFar.value = camera.far;
     const depth = this.scene.depthTexture;
@@ -623,7 +689,15 @@ ${near ? `
     df.tSrc.value = this.dofSrc.texture; df.px.value.set(1 / this.dof.width, 1 / this.dof.height);
     df.tDof.value = this.dof.texture; df.plain.value = 0; this.pass(this.mDofFilter, this.dof2);
     df.tDof.value = this.dofN.texture; df.plain.value = 1; this.pass(this.mDofFilter, this.dofN2);
+    // the overlay's own defocus
+    if (ovlOn) {
+      const og = this.mOvlGather.uniforms;
+      og.tOv.value = ovTex[0]; og.tOvZ.value = ovTex[1];
+      og.focus.value = P.focus; og.fstop.value = P.fstop; og.focal.value = P.focal; og.sensor.value = P.sensor; og.resY.value = H; og.res.value.set(W, H);
+      this.pass(this.mOvlGather, this.ovlOut);
+    }
     const co = this.mCombine.uniforms;
+    co.ovlOn.value = ovlOn ? 1 : 0; co.tOvl.value = ovlOn ? this.ovlOut.texture : this._blankSky;
     co.tColor.value = color; co.tDepth.value = depth; co.tAO.value = this.ao[0].texture; co.tVol.value = this.vol[0].texture; co.tDof.value = this.dof2.texture; co.tDofN.value = this.dofN2.texture;
     co.tSrc.value = this.dofSrc.texture; co.halfRes.value.set(this.dofSrc.width, this.dofSrc.height);
     co.aoStrength.value = P.aoStrength; co.fogDensity.value = P.fogDensity; co.volOn.value = volOn; co.fogColor.value.copy(P.fogColor); setCoc(co); fogSet(co);
@@ -650,6 +724,32 @@ ${near ? `
     f.aspect.value = W / H; f.lift.value.copy(P.lift); f.gammaV.value.copy(P.gamma); f.gainV.value.copy(P.gain); f.bloomTint.value.copy(P.bloomTint);
     if (P.title) f.tTitle.value = P.title;
     this.pass(this.mFinal, toScreen ? null : this.out);
+  }
+
+  _ovlInit() {
+    if (this.ovl) return;
+    const W = this.W, H = this.H;
+    // two attachments: the premultiplied colour, and (a/z, a) written by the overlay materials (see dandelion.js)
+    this.ovl = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: this.msaa, depthBuffer: true, count: 2, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, colorSpace: THREE.NoColorSpace });
+    this.ovlAcc = [rt(W, H, { filter: THREE.NearestFilter }), rt(W, H, { filter: THREE.NearestFilter })];
+    this.ovlOut = rt(W, H);
+    this.targets.push(this.ovl, ...this.ovlAcc, this.ovlOut);
+  }
+
+  // the overlay objects alone (lights stay on), over transparent black, hidden by whatever of the scene is in front
+  _renderOverlay(scene, camera) {
+    const r = this.r;
+    const mask = camera.layers.mask, bg = scene.background, ov = scene.overrideMaterial, au = r.shadowMap.autoUpdate, ac = r.autoClear;
+    const cc = r.getClearColor(new THREE.Color()), ca = r.getClearAlpha();
+    this.ovlDepth.material.uniforms.tDepth.value = this.scene.depthTexture;
+    scene.add(this.ovlDepth);
+    camera.layers.set(OVL_LAYER); scene.background = null; scene.overrideMaterial = null; r.shadowMap.autoUpdate = false; r.autoClear = true;
+    r.setClearColor(0x000000, 0);
+    r.setRenderTarget(this.ovl);
+    r.render(scene, camera);
+    scene.remove(this.ovlDepth);
+    camera.layers.mask = mask; scene.background = bg; scene.overrideMaterial = ov; r.shadowMap.autoUpdate = au; r.autoClear = ac;
+    r.setClearColor(cc, ca);
   }
 
   dispose() {
