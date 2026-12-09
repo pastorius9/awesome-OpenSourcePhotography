@@ -19,6 +19,7 @@ const SLOW = [
   [6.2, 12.0, 0.35, 0.5],   // the table chain (miniature: high-speed camera)
   [12.0, 19.8, 0.10, 0.4],  // the sugar cube's flight
   [19.8, 22.0, 0.35, 0.5],  // the landing
+  [97.2, 99.9, 0.13, 0.45], // the sugar cube comes home: tink, plop
 ];
 function speed(F) {
   let v = 1;
@@ -108,7 +109,7 @@ export function cubeInSpoon(F, out = new THREE.Vector3(), q = new THREE.Quaterni
   return out;
 }
 // the alarm clock's time: seconds after 7:00:00 (it rings at F = 5.0); it reads 7:02 when it rings again at the end
-export const RING2 = 115.6;
+export const RING2 = 108.7;
 export function clockSeconds(F) {
   if (F < 30) return F - 5.0;
   return 25 + (F - 30) * (120 - 25) / (RING2 - 30);
@@ -207,6 +208,12 @@ export function clockPose(F) {
   // the alarm walks the clock towards +x by small hops; returns { dx (cm), hop (cm), rot (rad), ring (0..1) }
   const c = K.clock;
   if (F < c.alarm) return { dx: 0, hop: 0, rot: 0, ring: 0 };
+  if (F >= RING2) {
+    // 7:02, the snooze is over: it rings again and shuffles on a little
+    const t = F - RING2, ring = Math.min(1, t * 8);
+    const jit = ring * (0.08 * Math.sin(t * 2 * Math.PI * 17) + 0.05 * Math.sin(t * 2 * Math.PI * 23.3));
+    return { dx: 2.6 + 0.9 * smooth(0, 4.0, t), hop: Math.abs(jit) * 1.5, rot: jit * 0.04, ring };
+  }
   const t = F - c.alarm;
   const walk = Math.min(t, c.walkEnd - c.alarm);
   const dx = 2.6 * smooth(0, c.walkEnd - c.alarm, walk);

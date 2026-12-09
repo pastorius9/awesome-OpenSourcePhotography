@@ -474,13 +474,13 @@ export class Post {
         c = clamp((c - 0.5) * contrast + 0.5, 0.0, 1.0);
         // split tone: warm highlights, cool shadows
         c += vec3(0.018, 0.004, -0.02) * smoothstep(0.35, 1.0, l) * (1.0 + warm) + vec3(-0.01, 0.0, 0.012) * (1.0 - smoothstep(0.0, 0.4, l));
-        // titles
+        // fade, then titles (over black), then film grain (luma dependent)
+        c *= fade;
         vec4 tt = texture2D(tTitle, vUv);
         c = mix(c, tt.rgb, tt.a * titleAlpha);
-        // film grain (luma dependent)
         float gN = (hash(gl_FragCoord.xy) + hash(gl_FragCoord.xy + 17.3) - 1.0);
-        c += gN * grain * (0.35 + 0.65 * (1.0 - abs(l - 0.45) * 1.6));
-        c *= fade;
+        float lf = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        c += gN * grain * (0.35 + 0.65 * (1.0 - abs(lf - 0.45) * 1.6)) * max(fade, step(0.004, lf));
         gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
       }`, { tHdr: U(null), tBloom: U(null), tTitle: U(null), exposure: U(1), bloom: U(0.04), vignette: U(0.3), grain: U(0.03), ca: U(0.002), frame: U(0), fade: U(1), saturation: U(1), contrast: U(1), titleAlpha: U(0), warm: U(0), aspect: U(1), lift: U(new THREE.Vector3()), gammaV: U(new THREE.Vector3(1, 1, 1)), gainV: U(new THREE.Vector3(1, 1, 1)), bloomTint: U(new THREE.Color(1, 1, 1)) });
     // blank title texture

@@ -10,6 +10,7 @@ import { boxUV } from '../../render/materials.js';
 import { dominoGeometry, dominoMaterial } from './dominoes.js';
 import { slabQuat } from '../topple.js';
 import { NOISE_GLSL } from '../glsl.js';
+import { orreryPose, mothPose, MOTH, ORR, HOME } from '../ending.js';
 import { lin, teacup, teapot, sugarBowl, alarmClock, book, teaspoon, pencil, orrery, moth, smoothProfile, latheGeo } from './props.js';
 
 const TAU = Math.PI * 2;
@@ -71,8 +72,25 @@ export function buildKitchen({ cubeMat, bulbGlass = null } = {}) {
   const pen = pencil({ r: sp.pencilR }); pen.position.set(sp.x + 1.5, 0, sp.zPivot); T.add(pen);
 
   // ── the windowsill: the desk orrery (its bulb on) and a pot of basil; the moth on the window frame ──
-  const orr = orrery({ s: 0.62, bulbGlass });
-  orr.group.position.set(-44, 6.0, 57); T.add(orr.group);
+  const orr = orrery({ s: ORR.s, bulbGlass, earthMat: paintedBall('earth'), moonMat: paintedBall('moon') });
+  orr.group.position.set(ORR.x, ORR.y, ORR.z); T.add(orr.group);
+  // the bulb lights its little planets (warm, unshadowed; only noticeable where the sun does not reach)
+  const bulbLight = new THREE.PointLight(new THREE.Color(1.0, 0.62, 0.30), 0.0, 0.3, 2);
+  bulbLight.position.set(0, 16.0 * ORR.s, 0); orr.group.add(bulbLight);
+  // the lit bulb's halo (it is what the moth flies to): a soft additive glow around the filament
+  const bulbGlow = (() => {
+    const n = 64, d = new Uint8Array(n * n * 4);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const x = (i + 0.5) / n * 2 - 1, y = (j + 0.5) / n * 2 - 1, r2 = x * x + y * y;
+      const v = Math.max(0, Math.exp(-r2 * 9) * 0.75 + Math.exp(-r2 * 2.5) * 0.25) * Math.max(0, 1 - r2);
+      const k = (j * n + i) * 4; d[k] = d[k + 1] = d[k + 2] = Math.round(255 * Math.min(1, v)); d[k + 3] = 255;
+    }
+    const tex = new THREE.DataTexture(d, n, n); tex.needsUpdate = true; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
+    const m = new THREE.SpriteMaterial({ map: tex, color: new THREE.Color(1.0, 0.62, 0.3).multiplyScalar(1.6), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false });
+    const sp = new THREE.Sprite(m); sp.scale.set(5.2 * ORR.s, 5.2 * ORR.s, 1); sp.position.set(0, 3.4 * ORR.s, 0);
+    sp.userData.noVel = true; sp.renderOrder = 6; orr.sun.add(sp);
+    return sp;
+  })();
   const basilPot = sh(new THREE.Mesh(latheGeo(smoothProfile([[0.001, 0], [3.6, 0], [4.4, 7], [4.8, 7.4], [4.7, 8.2], [4.3, 8.2]], 30), 48), new THREE.MeshStandardMaterial({ color: lin(0.62, 0.30, 0.18), roughness: 0.85 })));
   basilPot.position.set(46, 6.0, 57); T.add(basilPot);
   const leafG = new THREE.SphereGeometry(1, 10, 8); leafG.scale(1, 0.25, 0.6);
@@ -81,7 +99,7 @@ export function buildKitchen({ cubeMat, bulbGlass = null } = {}) {
     for (let i = 0; i < 90; i++) { const a = r() * TAU, rr = r() * 4.5, y = 8 + r() * 9; e.set((r() - 0.5) * 1.2, a, (r() - 0.5) * 1.0); q.setFromEuler(e); m.compose(new THREE.Vector3(46 + Math.cos(a) * rr, 6 + y, 57 + Math.sin(a) * rr), q, new THREE.Vector3(1, 1, 1).multiplyScalar(1.4 + r() * 1.3)); leaves.setMatrixAt(i, m); } }
   leaves.castShadow = true; T.add(leaves);
   const mo = moth({ s: 1.0 });
-  mo.group.position.set(-58, 52, 64); mo.group.rotation.set(-1.45, 0, 0.25); T.add(mo.group);
+  mo.group.position.set(...MOTH.perch); mo.group.rotation.set(...MOTH.perchRot); T.add(mo.group);
 
   // ── steam: three camera-facing sheets of drifting noise over the cup ──
   const steamU = { uTime: { value: 0 }, uBright: { value: 1.0 }, uAmt: { value: 1.0 } };
@@ -197,9 +215,45 @@ export function buildKitchen({ cubeMat, bulbGlass = null } = {}) {
   winLight.lookAt(winLight.position.x, winLight.position.y, -2);
   world.add(winLight);
 
+  // ── the splash of the returning cube (table cm, real time at the plop): a crown of droplets and a central jet ──
+  const NS = 46;
+  const dropMat = new THREE.MeshPhysicalMaterial({ color: lin(0.20, 0.075, 0.02), roughness: 0.05, transmission: 0.0, clearcoat: 1.0, clearcoatRoughness: 0.03 });
+  const drops = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 10), dropMat, NS + 1);
+  drops.castShadow = false; drops.receiveShadow = true; drops.frustumCulled = false; T.add(drops);
+  const SP = [];
+  { let sd = 41; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+    for (let i = 0; i < NS; i++) { const a = i / NS * Math.PI * 2 + (r() - 0.5) * 0.25, up = 55 + r() * 45, out = 18 + r() * 26, rad = 0.07 + Math.pow(r(), 2) * 0.16, d0 = r() * 0.012;
+      SP.push({ a, up, out, rad, d0 }); } }
+  const _sm = new THREE.Matrix4(), _sq = new THREE.Quaternion(), _sv = new THREE.Vector3(), _ss = new THREE.Vector3();
+  function poseSplash(F, S) {
+    const t = S - HOME.S_plop;
+    drops.visible = t > 0 && t < 0.6;
+    if (!drops.visible) return;
+    const [px, , pz] = L.worldToKitchen(HOME.pPlop.x, HOME.pPlop.y, HOME.pPlop.z);
+    const y0 = cup.teaY, g = 981;
+    for (let i = 0; i < NS; i++) {
+      const d = SP[i], tt = t - d.d0;
+      let y = y0 + d.up * tt - 0.5 * g * tt * tt, sc = d.rad;
+      const rr = 0.7 + d.out * tt;
+      if (tt < 0 || y < y0 - 0.3 || rr > cup.rimR + 0.4 && y < y0 + 0.5) sc = 0;
+      _sv.set(px + Math.cos(d.a) * rr, Math.max(y, y0), pz + Math.sin(d.a) * rr);
+      const st = Math.min(2.2, 1 + Math.abs(d.up - g * tt) * 0.006);
+      _sq.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(Math.cos(d.a) * d.out, d.up - g * tt, Math.sin(d.a) * d.out).normalize());
+      _sm.compose(_sv, _sq, _ss.set(sc, sc * st, sc));
+      drops.setMatrixAt(i, _sm);
+    }
+    // the Worthington jet: rises from the middle after the crown, then falls back
+    const tj = t - 0.05, hj = Math.max(0, 40 * tj - 0.5 * g * tj * tj);
+    const sj = tj > 0 && hj > 0.05 ? 1 : 0;
+    _sm.compose(_sv.set(px, y0 + hj * 0.5, pz), _sq.identity(), _ss.set(0.32 * sj, Math.max(0.01, hj * 0.5 + 0.2) * sj, 0.32 * sj));
+    drops.setMatrixAt(NS, _sm);
+    drops.instanceMatrix.needsUpdate = true;
+  }
+
   // ── pose ──
   const angles = new Float64Array(K.slabs.length);
   const q = new THREE.Quaternion(), v = new THREE.Vector3();
+  const _mp = { pos: [0, 0, 0], quat: new THREE.Quaternion(), phase: 0, spread: 0, visible: true };
   function pose(F, S) {
     // clock: time of day (7:00:00 at the alarm), ringing, walking towards the first domino
     const cp = TL.clockPose(F);
@@ -223,14 +277,22 @@ export function buildKitchen({ cubeMat, bulbGlass = null } = {}) {
     const plop = TL.PLOP;
     if (plop && F > plop.F) { cup.teaU.uRip.value = 1; cup.teaU.uRipT.value = TL.worldTime(plop.F); cup.teaU.uRipP.value.set(plop.x, plop.y); }
     else cup.teaU.uRip.value = 0;
-    // the moth on the frame: wings slowly opening and closing
-    mo.flap(0.25 + 0.03 * Math.sin(S * 0.7), 0.0);
-    // the orrery turns slowly; its bulb glows
-    orr.arms.forEach((a, i) => { a.rotation.y = [0.6, 2.3, 4.3][i] + S * [0.05, 0.08, 0.02][i]; });
-    orr.moonArm.rotation.y = S * 0.3;
-    orr.filMat.emissiveIntensity = 6.0;
+    // the moth: on the frame, then its flight to the bulb (see ending.js)
+    const mp = mothPose(F, _mp);
+    mo.group.visible = mp.visible;
+    mo.group.position.set(mp.pos[0], mp.pos[1], mp.pos[2]); mo.group.quaternion.copy(mp.quat);
+    mo.flap(mp.phase, mp.spread);
+    // the orrery turns slowly; its bulb glows; the Moon whirls after the moth's hit
+    const op = orreryPose(F, S);
+    orr.arms.forEach((a, i) => { a.rotation.y = op.arms[i]; });
+    orr.moonArm.rotation.y = op.aM; orr.moonArm.rotation.z = op.wob;
+    orr.filMat.emissiveIntensity = 9.0;
+    bulbGlow.visible = F > 70;
+    bulbLight.intensity = F > 70 ? 0.0006 : 0;
+    // the splash of the cube's plop
+    poseSplash(F, S);
   }
-  return { group: world, T, cup, clock, lineParts, spoon, spoonPivot, orrery: orr, moth: mo, steam, steamU, dust, dustU, winLight, pose };
+  return { group: world, T, cup, clock, lineParts, spoon, spoonPivot, orrery: orr, moth: mo, steam, steamU, dust, dustU, winLight, bulbLight, drops, pose };
 }
 
 // flat rounded slab for the napkin
@@ -240,4 +302,36 @@ function RoundedBoxPlane(w, h, d) {
   for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setY(i, p.getY(i) + 0.15 * Math.sin(x * 0.9) * Math.cos(z * 0.7)); }
   g.computeVertexNormals();
   return g;
+}
+
+// toy planets for the orrery: hand-painted, varnished balls (procedural paint from the local position)
+function paintedBall(kind) {
+  const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.42, clearcoat: 0.9, clearcoatRoughness: 0.12 });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'varying vec3 vBP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvBP = normalize(position);');
+    sh.fragmentShader = 'varying vec3 vBP;\n' + NOISE_GLSL + sh.fragmentShader.replace('#include <map_fragment>', kind === 'earth' ? /* glsl */`
+      float n = fbm3(vBP * 2.3 + vec3(3.1, 0.4, 1.7), 5) + 0.18 * fbm3(vBP * 9.0, 3);
+      float land = smoothstep(0.56, 0.59, n);
+      vec3 sea = mix(vec3(0.05, 0.17, 0.36), vec3(0.07, 0.24, 0.42), fbm3(vBP * 6.0, 3));
+      vec3 gr = mix(vec3(0.30, 0.36, 0.14), vec3(0.60, 0.48, 0.26), smoothstep(0.5, 0.75, fbm3(vBP * 4.0 + 7.0, 3)));
+      vec3 col = mix(sea, gr, land);
+      col = mix(col, vec3(0.85, 0.86, 0.88), smoothstep(0.93, 0.97, vBP.y + 0.04 * fbm3(vBP * 8.0, 2)));
+      col = mix(col, vec3(0.85, 0.86, 0.88), smoothstep(0.93, 0.97, -vBP.y + 0.04 * fbm3(vBP * 8.0, 2)));
+      // the painter's brush: streaks along the latitude
+      col *= 0.9 + 0.12 * vnoise(vec2(atan(vBP.z, vBP.x) * 40.0, vBP.y * 3.0));
+      diffuseColor.rgb = col;` : /* glsl */`
+      float n = fbm3(vBP * 2.0 + vec3(1.3, 2.2, 0.7), 4);
+      vec3 col = mix(vec3(0.40, 0.395, 0.38), vec3(0.20, 0.20, 0.195), smoothstep(0.5, 0.6, n));
+      // painted craters: little rings
+      for (int k = 0; k < 3; k++) {
+        vec3 q = vBP * (5.0 + float(k) * 4.0) + float(k) * 3.7;
+        vec3 c = floor(q) + 0.5 + (vec3(h13(floor(q)), h13(floor(q) + 5.1), h13(floor(q) + 9.3)) - 0.5) * 0.5;
+        float d = length(q - c), r = 0.18 + 0.15 * h13(floor(q) + 2.0);
+        col *= 1.0 - 0.22 * smoothstep(r * 0.9, r * 0.6, d) + 0.12 * smoothstep(0.06, 0.0, abs(d - r));
+      }
+      col *= 0.92 + 0.1 * vnoise(vec2(atan(vBP.z, vBP.x) * 30.0, vBP.y * 2.0));
+      diffuseColor.rgb = col;`);
+  };
+  m.customProgramCacheKey = () => 'toyball_' + kind;
+  return m;
 }

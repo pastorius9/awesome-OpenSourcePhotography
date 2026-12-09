@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import * as TL from '../timeline.js';
 import { R, TO_SUN, GLOBE, globeAngles, slabQuatG, slabPointG, cubeOnGlobe } from '../space/globe.js';
-import { buildEarth } from '../space/earth.js';
+import { buildEarth, HASH_GLSL } from '../space/earth.js';
 import { atmosphereMaterial } from '../space/atmosphere.js';
 import { buildStars } from '../space/stars.js';
 import { buildMoon, RM } from '../space/moon.js';
@@ -74,6 +74,50 @@ export async function buildSpace(ctx) {
   }));
   glint.frustumCulled = false; glint.userData.noVel = true; glint.renderOrder = 5; glint.visible = false;
   root.add(glint);
+  // re-entry: the shock layer round the cube and its wake, a glowing teardrop stretched back along the path
+  // (camera-facing quad, rebuilt per frame: head at the cube, tail behind it)
+  const plU = { uI: { value: 0 }, uT: { value: 0 } };
+  const plGeo = new THREE.BufferGeometry();
+  const plPos = new Float32Array(4 * 3);
+  plGeo.setAttribute('position', new THREE.BufferAttribute(plPos, 3));
+  plGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 0, 1, 1, 0, 1, 1], 2));
+  plGeo.setIndex([0, 2, 1, 1, 2, 3]);
+  const plasma = new THREE.Mesh(plGeo, new THREE.ShaderMaterial({
+    uniforms: plU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    vertexShader: /* glsl */`varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: HASH_GLSL + /* glsl */`
+      uniform float uI, uT; varying vec2 vUv;
+      void main(){
+        float x = vUv.x, y = (vUv.y - 0.5) * 2.0;           // x: 0 at the head → 1 at the tail end; y across
+        float w = 0.10 + 0.9 * pow(x, 0.55);               // the wake widens behind the cube
+        float r = abs(y) / w;
+        float fl = 0.75 + 0.25 * sin(x * 40.0 - uT * 90.0 + y * 6.0) * sin(x * 17.0 - uT * 53.0);
+        float body = exp(-r * r * 3.0) * exp(-x * 3.2) * fl;
+        float head = exp(-(x * x * 900.0 + y * y * 30.0));
+        vec3 c = mix(vec3(1.0, 0.42, 0.10), vec3(1.0, 0.85, 0.65), exp(-x * 6.0)) * body * 6.0 + vec3(1.0, 0.9, 0.8) * head * 14.0;
+        c += vec3(0.55, 0.25, 0.9) * exp(-r * r * 0.8) * exp(-x * 1.5) * 0.6 * fl;   // a violet sheath (ionised air)
+        gl_FragColor = vec4(c * uI, 1.0);
+      }`,
+  }));
+  plasma.frustumCulled = false; plasma.userData.noVel = true; plasma.renderOrder = 6; plasma.visible = false;
+  root.add(plasma);
+  const _pa = new THREE.Vector3(), _pb = new THREE.Vector3(), _pd = new THREE.Vector3(), _pv = new THREE.Vector3(), _ps = new THREE.Vector3();
+  function posePlasma(fr, c, origin) {
+    const P = fr.plasma;
+    plasma.visible = !!P && P.amt > 0.001;
+    if (!plasma.visible) return;
+    _pd.set(P.dir[0], P.dir[1], P.dir[2]).normalize();          // direction of travel
+    // vertices relative to the cube (float32 at 6 400 km would be metres off), the mesh placed at the cube
+    plasma.position.set(c[0], c[1], c[2]);
+    _pa.set(0, 0, 0).addScaledVector(_pd, P.len * 0.06);
+    _pb.set(0, 0, 0).addScaledVector(_pd, -P.len);
+    _pv.set(fr.cam.pos[0] - c[0], fr.cam.pos[1] - c[1], fr.cam.pos[2] - c[2]).normalize();
+    _ps.crossVectors(_pd, _pv).normalize().multiplyScalar(P.wid);
+    const v = [_pa.clone().sub(_ps), _pa.clone().add(_ps), _pb.clone().sub(_ps), _pb.clone().add(_ps)];
+    v.forEach((p, i) => plPos.set([p.x, p.y, p.z], i * 3));
+    plGeo.attributes.position.needsUpdate = true;
+    plU.uI.value = P.amt; plU.uT.value = fr.F;
+  }
   const atmo = atmosphereMaterial();
   // Image-based light: every frame a small cube map of the planet (and Moon) is rendered from a probe near the
   // action and pre-filtered. The lacquered black slabs then mirror the Earth below them, and the cube gets the
@@ -180,6 +224,7 @@ export async function buildSpace(ctx) {
       glint.visible = !!fr.glint; glintU.uI.value = fr.glint || 0;
       glint.position.set(c.pos[0], c.pos[1], c.pos[2]);
       cube.U.uCaramel.value = fr.caramel ?? 0; cube.U.uGlow.value = fr.glow ?? 0;
+      posePlasma(fr, c.pos, origin);
       earth.U.uTime.value = S;
       // on the Moon: the landing patch replaces the sphere (whose facets would poke through its craters)
       site.group.visible = !!fr.moonSite; moon.mesh.visible = !fr.moonSite;

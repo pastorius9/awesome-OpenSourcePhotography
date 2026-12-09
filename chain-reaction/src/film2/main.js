@@ -15,6 +15,27 @@ const noGap = qs.has('nogap');
 const status = (s) => { window.__status = s; };
 const SENSOR_MM = 24;   // sensor height (2.39:1 frame on a 57 × 24 mm gate)
 
+// the end title: thin, widely tracked capitals (as in the first film), drawn once into a texture
+let titleTex = null;
+function makeTitle(W, H) {
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, W, H);
+  const size = Math.round(H * 0.052);
+  g.font = `200 ${size}px "Inter Display", "Inter", "Helvetica Neue", sans-serif`;
+  g.fillStyle = 'rgba(246, 238, 226, 1)';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  const text = 'CHAIN  REACTION  II';
+  const track = size * 0.42;
+  const widths = [...text].map(ch => g.measureText(ch).width + track);
+  const total = widths.reduce((a, b) => a + b, 0) - track;
+  let x = W / 2 - total / 2;
+  for (let k = 0; k < text.length; k++) { g.fillText(text[k], x + widths[k] / 2 - track / 2, H * 0.5); x += widths[k]; }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace; t.flipY = true; t.needsUpdate = true;
+  return t;
+}
+
 async function init() {
   status('init');
   installPCSS();
@@ -137,6 +158,7 @@ async function init() {
     P.focal = fr.cam.focal * 1e-3 / set.units; P.sensor = SENSOR_MM * 1e-3 / set.units;
     P.frame = i;
     Object.assign(P, fr.look || {});
+    if (fr.title > 0) { titleTex ||= makeTitle(W, H); P.title = titleTex; P.titleAlpha = fr.title; } else P.titleAlpha = 0;
     const mb = noBlur || fr.noBlur ? { n: 1, shutter: 0, disp: 0 } : motionPlan(F, fr, set);
     const offs = [];
     for (let k = 0; k < mb.n; k++) offs.push(((k + 0.5) / mb.n - 0.5) * mb.shutter);

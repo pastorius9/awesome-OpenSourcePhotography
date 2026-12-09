@@ -15,6 +15,7 @@ import { buildCrossing } from '../surface/crossing.js';
 import { buildClouds } from '../surface/clouds.js';
 import { buildDandelion } from '../surface/dandelion.js';
 import { makeCube } from '../cube.js';
+import { buildMeteor } from '../surface/meteor.js';
 import { slabPoint } from '../topple.js';
 
 export async function buildSurface(ctx) {
@@ -53,6 +54,7 @@ export async function buildSurface(ctx) {
   status('surface: clouds');
   const clouds = buildClouds(); root.add(clouds.mesh);
   const dand = buildDandelion({ pos: [-900, L.terrain().sample(-900, 1450), 1450], gustAt: 46.2, wind: [-0.9, 0.15, 0.25] }); root.add(dand.group);
+  const meteor = buildMeteor({ W: ctx.W, H: ctx.H, sunTo: [-L.SUN_DIR.x, -L.SUN_DIR.y, -L.SUN_DIR.z] }); root.add(meteor.group); meteor.group.visible = false;
   status('surface: trees');
   const trees = buildTrees(); root.add(trees.group);
   trees.place(0, 60, 1400);
@@ -114,15 +116,21 @@ export async function buildSurface(ctx) {
 
   const set = {
     name: 'surface', scene, root, units: 1, minNear: 0.0015, far: 4e5,
-    sun, terrain, house, line, cube, kitchen, garden, trees, crossing, clouds, dand, skyU, skyTable, envOut, envKitchen, dome,
+    sun, terrain, house, line, cube, kitchen, garden, trees, crossing, clouds, dand, meteor, skyU, skyTable, envOut, envKitchen, dome,
     pose(S, fr, origin) {
       const F = fr.F, tau = fr.tau ?? F;
       TL.LINE.line.angles(tau, angles);
       line.pose(angles);
       // from inside the kitchen only the first three (below the sill) could be seen: keep the giants for the reveal
       line.meshes.forEach((m, i) => { m.visible = !(fr.interior && i > 2) && i <= (fr.maxSlab ?? 99); });
-      const c = TL.cubeSurface(F, angles, tau);
-      cube.mesh.position.copy(c.pos); cube.mesh.quaternion.copy(c.quat); cube.mesh.visible = c.visible && !(fr.hideCube);
+      if (fr.cubePath) {
+        const cp = fr.cubePath(F, tau);
+        cube.mesh.position.set(cp.pos[0], cp.pos[1], cp.pos[2]); cube.mesh.quaternion.copy(cp.quat); cube.mesh.visible = cp.visible !== false && !fr.hideCube;
+      } else {
+        const c = TL.cubeSurface(F, angles, tau);
+        cube.mesh.position.copy(c.pos); cube.mesh.quaternion.copy(c.quat); cube.mesh.visible = c.visible && !(fr.hideCube);
+      }
+      cube.U.uCaramel.value = fr.caramel ?? 0; cube.U.uGlow.value = fr.glow ?? 0;
       const tc = fr.terrain || fr.cam.pos;
       terrain.place(tc[0], tc[2], fr.cam.pos[0], fr.cam.pos[2], S);
       for (const o of house.origins) o.value.copy(origin);
@@ -132,6 +140,7 @@ export async function buildSurface(ctx) {
       kitchen.winLight.visible = !!fr.interior;
       clouds.mesh.visible = !!fr.clouds;
       if (fr.clouds) clouds.place(fr.cam.pos[0], fr.cam.pos[2], S, fr.cam.pos[1]);
+      meteor.pose(fr.meteor || null, fr.cam.pos, S, fr.cam.focal);
       dand.group.visible = !!fr.dandelion;
       if (fr.dandelion) dand.pose(tau, S);
       crossing.group.visible = !fr.interior;
@@ -170,8 +179,8 @@ export async function buildSurface(ctx) {
     probes(S, fr) {
       const out = [];
       const F = fr.F, tau = fr.tau ?? F;
-      const c = TL.cubeSurface(F, null, tau);
-      out.push({ p: [c.pos.x, c.pos.y, c.pos.z] });
+      if (fr.cubePath) out.push({ p: fr.cubePath(F, tau).pos.slice() });
+      else { const c = TL.cubeSurface(F, null, tau); out.push({ p: [c.pos.x, c.pos.y, c.pos.z] }); }
       TL.LINE.line.angles(tau, angles);
       for (const d of TL.LINE.D) {
         if (d.i > 30) break;

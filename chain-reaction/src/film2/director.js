@@ -11,6 +11,7 @@ import { carPose, CROSS } from './surface/crossing.js';
 import { R as RE, GLOBE, cubeOnGlobe, globeAngles, slabQuatG } from './space/globe.js';
 import { FL, FLING, cubeLast, cubeFlight, SITE, EARTH_Q_MOON, MOON_POS } from './space/flight.js';
 import { siteHeight } from './space/moonsite.js';
+import { orreryBalls, mothPos, BUMP_F, HOME, cubeHome, meteorState, METEOR } from './ending.js';
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -47,6 +48,8 @@ const slabLocal = (i, th, lx, ly, lz) => { const d = LD[i]; const p = slabPoint(
 const headingAt = (i) => [Math.sin(LD[i].psi), 0, Math.cos(LD[i].psi)];
 const leftAt = (i) => [Math.cos(LD[i].psi), 0, -Math.sin(LD[i].psi)];
 const add3 = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const norm3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 // cube-cam: a small drone flying with the sugar cube; offsets in the frame of the line's heading at the cube
 // (side: to the left of the line, back: behind, up), looking at the cube moved by (lead ahead, drop down)
 function cubeCam(F, tauAt, { side = 0.3, back = 0.15, up = 0.08, lead = 0.3, drop = 0, lag = 0.03, focal = 24 }) {
@@ -159,6 +162,46 @@ function landCube(F) {
   const L = landPath(F);
   return { pos: siteW(L.p[0], L.p[1], L.p[2]), quat: SITE_Q.clone().multiply(L.q) };
 }
+
+// the moonquake: stillness; a jolt, and the cube does a little hop and lands; a second, harder jolt flings it up
+// past the Earth (it seems to fall upwards, towards home) and out of the frame
+const QUAKE = { F0: 85.3, Fk: 85.8, h1: 0.014 };
+function quakeShake(F) {
+  const t = F - QUAKE.F0; if (t < 0) return [0, 0, 0];
+  const tk = F - QUAKE.Fk;
+  const e = 0.0013 * Math.exp(-t * 2.6) + (tk > 0 ? 0.0019 * Math.exp(-tk * 2.4) : 0);
+  return [e * Math.sin(t * 61 + 1.1) * Math.sin(t * 9), e * Math.sin(t * 77 + 0.3), e * Math.sin(t * 53 + 2.0) * Math.cos(t * 13)];
+}
+function quakeCube(F) {
+  const rest = landCube(LAND.Ftd + 5), t = F - QUAKE.F0;
+  if (t <= 0) return rest;
+  const L0 = LAND_END, tk = F - QUAKE.Fk, T = QUAKE.Fk - QUAKE.F0;
+  let y, x = 0.003 * Math.min(t, T), z = -0.004 * Math.min(t, T), q;
+  if (tk <= 0) {
+    // the hop: up and down again in T, tipping a little in the air and landing flat
+    const u = t / T; y = 4 * QUAKE.h1 * u * (1 - u);
+    q = rest.quat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0.8, 0.3, 0.5).normalize(), 0.22 * Math.sin(Math.PI * u)));
+  } else {
+    // flung: rising faster and faster, tumbling, drifting away towards the Earth
+    y = 0.05 * tk + 0.16 * tk * tk; z -= 0.45 * tk * tk; x += 0.01 * tk;
+    q = rest.quat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0.7, 0.2, -0.6).normalize(), tk * (2 + 5 * Math.min(1, tk * 3))));
+  }
+  return { pos: siteW(L0[0] + x, L0[1] + y, L0[2] + z), quat: q };
+}
+// homeward (space set, km): straight down the sky towards the start of the line, from the east-south-east
+const HOMEW = (() => {
+  const gam = 24 * Math.PI / 180, h = new THREE.Vector3(-0.325, 0, 0.946).normalize();
+  const dir = new THREE.Vector3(-h.x * Math.cos(gam), -Math.sin(gam), -h.z * Math.cos(gam)).normalize();
+  const V = new THREE.Vector3(0, RE, 0).addScaledVector(h, 40);
+  const ls = mono([[87.6, Math.log(380000)], [89.2, Math.log(30000)], [90.0, Math.log(2200)], [90.5, Math.log(330)], [91.8, Math.log(100)]]);
+  return { dir, V, ls };
+})();
+function homeState(F) {
+  const s = Math.exp(HOMEW.ls(F));
+  const p = HOMEW.V.clone().addScaledVector(HOMEW.dir, -s);
+  return { pos: v3(p), dir: v3(HOMEW.dir), alt: p.length() - RE, s };
+}
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 const INTERIOR = { interior: true, kitchen: true };
 // the dandelion (its head) and the direction it faces the line from
@@ -319,10 +362,84 @@ const SHOTS = [
     cubePath: (F) => { const s = landCube(F); return { pos: s.pos, quat: s.quat }; },
     look: () => ({ exposure: 1.15 }),
     shadow: () => ({ center: siteW(LAND_END[0] - 0.2, 0.03, LAND_END[2]), radius: 0.0007, depth: 0.01 }), nMax: 5 },
-  // ── (placeholder for the later acts, being built) ──
-  { name: 'space-test', f0: 77.0, f1: 120, set: 'space', trees: false, tau: (F) => (globalThis.__tau ?? 1300),
-    cam: (F) => ({ pos: [2500, 9000, -3000], target: [-1500, 5800, 2200], focal: 35 }),
-    lens: () => ({ focus: 5000, fstop: 8 }), shadow: () => ({ center: [-1500, 6000, 2000], radius: 5000, depth: 20000 }) },
+  // ── ACT V: home ──
+  // match cut: a little painted Moon, a painted Earth behind it — the desk orrery on the windowsill; pull back
+  { name: 'toymoon', f0: 77.0, f1: 80.4, set: 'surface', ...INTERIOR, hideCube: true, tau: () => 3000,
+    cam: (F, u) => { const b = orreryBalls(F), m = b.moon, e = b.earth;
+      const d = norm3(sub3(m, e)), k = easeIO(smooth(77.7, 80.4, F));
+      const near = add3(add3(m, d, 7.6), [0, 1, 0], 1.25), far = [-33.5, 23.0, 21.0];
+      const p = lerp3(near, far, k);
+      const t = lerp3(add3(lerp3(m, e, 0.6), [0, 1, 0], 0.2), [-47.0, 16.5, 58.0], easeIO(smooth(77.9, 80.4, F)));
+      return { pos: kv(p), target: kv(t), focal: lerp(50, 42, k) }; },
+    lens: (F, u, c) => { const k = easeIO(smooth(77.7, 80.4, F)); const b = orreryBalls(F);
+      return { focus: lerp(dist(c.pos, kv(lerp3(b.moon, b.earth, 0.3))), dist(c.pos, kv(b.bulb)), k), fstop: lerp(32, 11, k) }; },
+    shadow: () => ({ center: kv([-44, 14, 57]), radius: 0.35, depth: 12 }), nMax: 5 },
+  // the moth leaves the frame for the bulb, circles it, and clips the Moon — which whirls round the Earth
+  { name: 'moth', f0: 80.4, f1: 84.4, set: 'surface', ...INTERIOR, hideCube: true, tau: () => 3000,
+    cam: (F, u) => { const m = mothPos(Math.min(F, 84.0)), k = easeIO(u);
+      const base = lerp3([-31.0, 22.5, 22.0], [-33.0, 20.5, 25.5], k);
+      const tg = lerp3([-50.5, 17.5, 57.5], [-46.5, 15.5, 55.0], smooth(80.6, 83.0, F));
+      const t2 = lerp3(tg, m, 0.25 * smooth(80.9, 82.0, F) * (1 - smooth(83.0, 83.6, F)));
+      return { pos: kv(base), target: kv(t2), focal: lerp(55, 70, k) }; },
+    lens: (F, u, c) => ({ focus: lerp(dist(c.pos, kv(mothPos(Math.min(F, 83.25)))), dist(c.pos, kv(orreryBalls(F).moon)), smooth(82.7, 83.2, F)), fstop: 11 }),
+    shadow: () => ({ center: kv([-48, 18, 57]), radius: 0.4, depth: 12 }), nMax: 7 },
+  // …and on the Moon the ground jolts: the cube hops, and is kicked off into the sky
+  { name: 'quake', f0: 84.4, f1: 87.6, set: 'space', trees: false, tau: () => 2300, moonSite: 'wedge',
+    earthQ: EARTH_Q_MOON, sunDir: v3(SITE.sun),
+    cam: (F, u) => { const P2 = LAND_END, px = P2[0], pz = P2[2] + 1.45 + 0.03 * u, hc = siteHeight(px, pz) + 0.03, D = 6.0;
+      const sh = quakeShake(F), sh2 = quakeShake(F + 0.37);
+      const tilt = 0.9 * easeIO(smooth(QUAKE.Fk + 0.05, QUAKE.Fk + 0.75, F));
+      return { pos: siteW(px + sh[0], hc + sh[1], pz + sh[2]), target: siteW(px + sh2[0] * 3, hc + D * Math.tan((1.0 + tilt) * Math.PI / 180) + sh2[1] * 3, pz - D), focal: 180, up: v3(SITE.n) }; },
+    lens: (F, u, c) => ({ focus: Math.max(0.0005, dist(c.pos, siteW(LAND_END[0], LAND_END[1], LAND_END[2]))), fstop: 64 }),
+    cubePath: (F) => quakeCube(F),
+    look: () => ({ exposure: 1.15 }),
+    dustT: (F) => F - QUAKE.F0, dustO: () => [LAND_END[0], LAND_END[1] - 0.0075, LAND_END[2]],
+    shadow: () => ({ center: siteW(LAND_END[0] - 0.2, 0.05, LAND_END[2]), radius: 0.0007, depth: 0.01 }), nMax: 7 },
+  // homeward: behind the tumbling cube the Earth swells from a marble to a wall; it hits the air above the line
+  // it set off along, glowing, glazing into caramel
+  { name: 'homeward', f0: 87.6, f1: 91.8, set: 'space', trees: false, tau: () => 3000, minSlab: 22,
+    cam: (F, u) => { const st = homeState(F), c = st.pos, d = st.dir;
+      const side = norm3([d[2], 0, -d[0]]), up = norm3(cross3(d, side));
+      const pos = add3(add3(add3(c, d, -0.00021), side, 0.000075), up, 0.00004);
+      const look = norm3(add3(d, up, lerp(0.0, -0.05, smooth(90.6, 91.8, F))));
+      return { pos, target: add3(pos, look, 0.002), focal: lerp(26, 30, smooth(88, 91.8, F)), up: up }; },
+    lens: (F, u, c) => ({ focus: 0.00022, fstop: 22 }),
+    cubePath: (F) => { const st = homeState(F); return { pos: st.pos, quat: tumble(F + 8) }; },
+    caramel: (F) => smooth(118, 62, homeState(F).alt), glow: (F) => smooth(120, 66, homeState(F).alt),
+    plasma: (F) => { const st = homeState(F); const a = smooth(125, 70, st.alt); return { dir: st.dir, amt: a, len: 0.00045 * (0.3 + 0.7 * a), wid: 0.00004 }; },
+    look: (F) => ({ exposure: lerp(1.0, 0.9, smooth(90.5, 91.8, F)) }),
+    shadow: (F) => ({ center: homeState(F).pos, radius: 0.0004, depth: 10 }), nMax: 7 },
+  // the valley, the morning after: the fallen line runs out to the mountains; a fireball falls across the sky
+  { name: 'meteor', f0: 91.8, f1: 96.4, set: 'surface', kitchen: false, tau: () => 3000, hideCube: true,
+    cam: (F, u) => { const M = METEOR, k = easeIO(u);
+      const pos = add3(M.C, M.rt, lerp(0, 25, k));
+      const tgt = add3(add3(add3(M.C, M.h0, 1000), M.rt, lerp(M.yawOff, M.yawOff + 25, k)), [0, 1, 0], Math.tan(M.pitch * Math.PI / 180) * 1000);
+      return { pos, target: tgt, focal: M.focal }; },
+    lens: () => ({ focus: 5000, fstop: 8 }), meteor: (F) => meteorState(F), look: () => ({ bloom: 0.065 }),
+    shadow: () => { const M = METEOR; return { center: add3(M.C, M.h0, 5000), radius: 6000, depth: 30000 }; }, treesAt: METEOR.treesAt, treesR: 2500, nMax: 5 },
+  // home: through the window — "tink" on the rim, as before; this time it drops in. Plop.
+  { name: 'plop', f0: 96.4, f1: 101.0, set: 'surface', ...INTERIOR, tau: () => 3000,
+    cam: (F, u) => { const k = easeIO(u);
+      const t = cubeHome(Math.min(F, HOME.F_plop)).pos;
+      const rim = [0.052, 1.142, -0.50];
+      const w = smooth(96.6, 97.6, F) * (1 - smooth(98.4, 99.2, F));
+      return { pos: lerp3([-0.090, 1.212, -0.805], [-0.062, 1.202, -0.775], k), target: lerp3(rim, t, 0.35 * w), focal: lerp(50, 58, k) }; },
+    lens: (F, u, c) => ({ focus: lerp(dist(c.pos, cubeHome(Math.min(F, HOME.F_plop)).pos), dist(c.pos, [0.055, 1.13, -0.52]), smooth(97.9, 98.9, F)), fstop: 6.3 }),
+    cubePath: (F) => cubeHome(F), caramel: () => 1, glow: (F) => 0.12 * (1 - smooth(97.0, 98.6, F)),
+    shadow: () => kShadow, nMax: 9 },
+  // the opening shot again: tea, steam — sweet tea now
+  { name: 'steam2', f0: 101.0, f1: 107.0, set: 'surface', ...INTERIOR, tau: () => 3000, hideCube: true,
+    cam: (F, u) => ({ pos: kv(lerp3([-6.5, 9.8, -5.5], [-10.5, 11.0, -13.5], easeIO(u))), target: kv(lerp3([6, 10.0, 21.5], [6, 11.2, 21], easeIO(u))), focal: 75 }),
+    lens: (F, u, c) => ({ focus: dist(c.pos, kv([6, 9, 20])), fstop: 4 }), shadow: () => kShadow },
+  // 7:02. The snooze is over.
+  { name: 'alarm', f0: 107.0, f1: 113.6, set: 'surface', ...INTERIOR, tau: () => 3000, hideCube: true,
+    cam: (F, u) => ({ pos: kv(lerp3([-36.5, 7.8, -27.0], [-34.0, 8.3, -28.5], easeIO(u))), target: kv([-47.2, 6.2, -22.4]), focal: 70 }),
+    lens: (F, u, c) => ({ focus: dist(c.pos, kv([-47.2, 6.0, -22.0])), fstop: 5.6 }),
+    look: (F) => ({ fade: 1 - smooth(112.6, 113.6, F) }), shadow: () => kShadow },
+  { name: 'title', f0: 113.6, f1: 120.0, set: 'surface', ...INTERIOR, tau: () => 3000, hideCube: true, noBlur: true,
+    cam: () => ({ pos: kv([-36.0, 8.0, -28.0]), target: kv([-47.2, 6.2, -22.4]), focal: 70 }),
+    lens: () => ({ focus: 0.2, fstop: 5.6 }), shadow: () => kShadow,
+    look: () => ({ fade: 0 }), title: (F) => smooth(114.4, 115.6, F) * (1 - smooth(118.6, 119.8, F)) },
 ];
 
 // line clock per shot: tau: (F, u, tau0) => τ, or 'real' (τ = F); τ0 = the previous shot's τ at the cut
@@ -369,7 +486,9 @@ export function makeDirector(sets) {
       look: shot.look ? shot.look(F, u, tau) : null, shadow: shot.shadow ? shot.shadow(F, u, tau) : null, terrain: shot.terrain ? shot.terrain(F, u) : null,
       shutter: shot.shutter, nMax: shot.nMax, hideCube: shot.hideCube, garden: shot.garden, grass: shot.grassC, maxSlab: shot.maxSlab, volMax: shot.volMax, trees: shot.trees, treesC: shot.treesC, treesR: shot.treesR, grassMode: shot.grassMode, clouds: shot.clouds, dandelion: shot.dandelion,
       glint: shot.glint ? shot.glint(F, u, tau) : 0, deck: !!shot.deck, envAt: shot.envAt ? shot.envAt(F, u, tau) : null, minSlab: shot.minSlab, cubePath: shot.cubePath ? (f, t) => shot.cubePath(f, t) : null, earthQ: shot.earthQ, sunDir: shot.sunDir, moonSite: shot.moonSite,
-      landT: shot.moonSite ? F - LAND.Ftd : null, landO: shot.moonSite ? landPath(LAND.Ftd).p0 : null,
+      caramel: shot.caramel ? shot.caramel(F, u, tau) : 0, glow: shot.glow ? shot.glow(F, u, tau) : 0, title: shot.title ? shot.title(F, u) : 0,
+      plasma: shot.plasma ? shot.plasma(F) : null, meteor: shot.meteor ? shot.meteor(F) : null, noBlur: shot.noBlur,
+      landT: shot.dustT ? shot.dustT(F) : (shot.moonSite ? F - LAND.Ftd : null), landO: shot.dustO ? shot.dustO() : (shot.moonSite ? landPath(LAND.Ftd).p0 : null),
     };
   }
   return { FPS: TL.FPS, DURATION: TL.DURATION, frames: Math.round(TL.DURATION * TL.FPS), shots, frame };
