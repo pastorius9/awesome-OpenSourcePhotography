@@ -57,3 +57,46 @@ tools/encode.sh                                # → out/chain-reaction.mp4 (192
 ```
 
 Previews: `node tools/frames.mjs <dir> 960 402 shots` renders three frames per shot.
+
+---
+
+# CHAIN REACTION II
+
+A two-minute sequel, also made entirely in code. At 7:00 a.m. an alarm clock walks into a domino on the kitchen
+table. Every domino after it is 1.5 times as tall as the one before. Books fall onto a spoon, the spoon catapults a
+sugar cube out of the window, and the cube rides the line on. It crosses a garden, a valley, a level crossing (the
+"train" is a 197 m domino) and a sea of cloud, then leaves the atmosphere. The last domino is 5,000 km tall, and it
+flings the cube to the Moon. Back on the windowsill, a moth bumps the little Moon of a desk orrery. On the real Moon
+the ground jolts, and the cube is kicked home: a fireball over the valley, a *tink* on the rim of the cup, and a
+*plop* into the tea. Then the snooze is over.
+
+> 부엌 식탁 위 도미노 하나에서 시작해 한 장 넘어질 때마다 1.5배씩 커지는 도미노가 정원, 계곡, 구름 바다, 우주를 지나
+> 5,000 km 높이까지 자라고, 그 꼭대기에 탄 각설탕이 달까지 날아갔다가 찻잔으로 돌아오는 2분짜리 속편입니다.
+> 장면, 물리, 카메라, 렌더링, 소리 모두 코드로 생성했습니다.
+
+## How it is made
+
+| Stage | Where | What |
+|---|---|---|
+| Timeline | `src/film2/timeline.js`, `topple.js`, `layout.js` | Every designed motion is a function of screen time. Each slab pivots on its front edge and falls freely until it leans on the next slab. The free fall is a rigid-body ODE, normalised so one table serves every size. From then on, the slab's angle follows the next slab's through the contact geometry. The sugar cube rides each top. On each hop it climbs straight up past the face of the taller slab ahead, and arcs over only once it is clear. Ambient motion (steam, wind, water, clouds) runs on a separate world clock that slows down in the slow-motion passages. |
+| Scale | `main.js`, `sets/` | A single frame can hold a sugar cube 2 cm from the lens and mountains 60 km away. Depth is a reversed-Z float buffer. Each world ("set") keeps its own units: centimetres for the kitchen, metres for the surface, kilometres for space. A floating origin keeps the camera near zero. |
+| Surface | `src/film2/surface/` | A procedural terrain and patchwork valley, instanced grass and trees, the garden (gnome, hedge, flowers), a dandelion and its seeds, the railway crossing and a car, and a meteor. The sea of cumulus is a heightfield of sphere-cap cells that is ray-marched per pixel through its fuzzy top. It is lit by single and multiple scattering from the sun, with sky and ground bounce, and the slabs' shadows fall across it. |
+| Space | `src/film2/space/` | The Earth is shaded per pixel: continents, biomes, relief, ocean glint, and clouds with their shadows. Detail is filtered by pixel footprint, so it holds from 50 km up to the Moon. The atmosphere uses Rayleigh and Mie scattering with ozone and the planet's shadow. The scene also has a cratered Moon with its landing site and a star field. |
+| Post | `src/film2/post.js`, `pcss.js` | PCSS soft shadows; SSAO scaled to depth, from millimetres to kilometres; sun shafts; aerial perspective; scatter-as-gather bokeh with real lens math; bloom; AgX tone mapping, grade and grain; adaptive multi-sample motion blur. |
+| Direction | `src/film2/director.js` | 33 shots in five acts, with slow-motion ramps, focus pulls, time-lapses and one match cut (the Moon to a painted toy Moon). |
+| Sound | `tools/audio2_cues.mjs`, `tools/sound2.py` | Every strike is placed from the camera's path and the slow-motion map. Each slab sounds one fifth below the last, so the line walks the circle of fifths. A Shepard-tone pad follows the current note, and the walk home climbs back up the circle to C. The garden dominoes knock; the valley's giants boom and echo off the mountains; in space there is no air, so each strike is only its note. A music box plays on the orrery. The mix is loudness-normalized (BS.1770, −15 LUFS) and mono-safe. |
+
+## Reproduce
+
+```bash
+PAGE=film2.html node tools/render.mjs out/final2 1920 804 4 0 &   # one worker per CPU core: index 0…3 of 4
+PAGE=film2.html node tools/render.mjs out/final2 1920 804 4 1 &   # (resumable: existing frames are skipped)
+PAGE=film2.html node tools/render.mjs out/final2 1920 804 4 2 &
+PAGE=film2.html node tools/render.mjs out/final2 1920 804 4 3 &
+wait                                                               # 2,880 frames at 24 fps
+node tools/audio2_cues.mjs out/audio2/cues.json
+python3 tools/sound2.py out/audio2/cues.json out/audio2/soundtrack.wav
+FPS=24 tools/encode.sh out/final2 out/audio2/soundtrack.wav out/chain-reaction-2.mp4
+```
+
+Previews: `PAGE=film2.html node tools/frames.mjs <dir> 960 402 shots`.
