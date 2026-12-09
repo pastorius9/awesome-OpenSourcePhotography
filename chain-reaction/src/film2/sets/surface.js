@@ -139,7 +139,7 @@ export async function buildSurface(ctx) {
       if (inK) kitchen.pose(F, S);
       kitchen.winLight.visible = !!fr.interior;
       clouds.mesh.visible = !!fr.clouds;
-      if (fr.clouds) clouds.place(fr.cam.pos[0], fr.cam.pos[2], S, fr.cam.pos[1]);
+      if (fr.clouds) { clouds.U.uBase.value = typeof fr.clouds === 'number' ? fr.clouds : 1700; clouds.place(fr.cam.pos[0], fr.cam.pos[2], S, fr.cam.pos[1]); }
       meteor.pose(fr.meteor || null, fr.cam.pos, S, fr.cam.focal);
       dand.group.visible = !!fr.dandelion;
       if (fr.dandelion) dand.pose(tau, S);
