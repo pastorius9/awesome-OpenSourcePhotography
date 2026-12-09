@@ -1,0 +1,6 @@
+node_modules/
+bake/
+out/
+*.png
+*.mp4
+*.wav
