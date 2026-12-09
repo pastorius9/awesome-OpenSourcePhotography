@@ -14,8 +14,11 @@ export function makeCube(size = 1) {
     sh.fragmentShader = 'uniform float uCaramel, uGlow, uSize; varying vec3 vCP;\n' + NOISE_GLSL + sh.fragmentShader
       .replace('#include <map_fragment>', /* glsl */`
         vec3 cp = vCP / uSize;
-        float grain = vnoise3(cp * 46.0), grain2 = vnoise3(cp * 120.0 + 3.0);
-        float spark = smoothstep(0.80, 0.97, h13(floor(cp * 70.0)));
+        // detail fades out once its cells shrink below a pixel (distant cubes stay clean instead of fizzing)
+        float cpx = length(fwidth(cp));
+        float lod46 = 1.0 - smoothstep(0.15, 0.5, cpx * 46.0), lod70 = 1.0 - smoothstep(0.15, 0.5, cpx * 70.0);
+        float grain = mix(0.5, vnoise3(cp * 46.0), lod46);
+        float spark = smoothstep(0.80, 0.97, h13(floor(cp * 70.0))) * lod70;
         vec3 sugar = vec3(0.92, 0.915, 0.90) * (0.86 + 0.14 * grain);
         vec3 car = mix(vec3(0.42, 0.17, 0.035), vec3(0.16, 0.05, 0.012), smoothstep(0.3, 0.8, grain + 0.3 * fbm3(cp * 6.0, 3)));
         diffuseColor.rgb = mix(sugar, car, uCaramel);
@@ -27,7 +30,9 @@ export function makeCube(size = 1) {
           vec3 gn = vec3(vnoise3(cp2) - 0.5, vnoise3(cp2 + 7.1) - 0.5, vnoise3(cp2 + 3.3) - 0.5);
           vec3 cp3 = vCP / uSize * 14.0;
           vec3 gc = vec3(vnoise3(cp3) - 0.5, vnoise3(cp3 + 2.7) - 0.5, vnoise3(cp3 + 5.1) - 0.5);
-          normal = normalize(normal + (1.0 - 0.7 * uCaramel) * (0.9 * (gn - normal * dot(gn, normal)) + 0.35 * (gc - normal * dot(gc, normal))));
+          float npx = length(fwidth(vCP / uSize));
+          float l40 = 1.0 - smoothstep(0.15, 0.5, npx * 40.0), l14 = 1.0 - smoothstep(0.15, 0.5, npx * 14.0);
+          normal = normalize(normal + (1.0 - 0.7 * uCaramel) * (0.9 * l40 * (gn - normal * dot(gn, normal)) + 0.35 * l14 * (gc - normal * dot(gc, normal))));
         }`)
       .replace('#include <emissivemap_fragment>', /* glsl */`
         #include <emissivemap_fragment>
@@ -36,7 +41,7 @@ export function makeCube(size = 1) {
         totalEmissiveRadiance += (1.0 - uCaramel) * vec3(0.02) * pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0);
       `);
   };
-  mat.customProgramCacheKey = () => 'sugarcube';
+  mat.customProgramCacheKey = () => 'sugarcube3';
   const mesh = new THREE.Mesh(geo, mat);
   mesh.castShadow = true; mesh.receiveShadow = true;
   return { mesh, U };

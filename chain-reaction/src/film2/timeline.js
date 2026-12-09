@@ -132,9 +132,12 @@ export const FLIGHT = (() => {
 function warp(u, a = 0.55) { return clamp((1 - a) * u + a * u * u * (3 - 2 * u)); }
 
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _v = new THREE.Vector3(), _ax = new THREE.Vector3();
+// where the cube sits on a slab's top (along the heading from the front edge, metres): just behind the rounded
+// edge (its radius scales with the slab: 2.2 % of the height), on the flat of the top face
+export const cubeLz = (d) => -Math.min(d.t / 2, 0.022 * d.h + 0.35);
 // cube on top of a slab of the growing line: centre position and orientation at angle th
 function onSlab(d, th, out, q) {
-  slabPoint(d.x, d.y, d.z, d.psi, th, 0, d.h + 0.0075, -Math.min(d.t / 2, 0.35), out);
+  slabPoint(d.x, d.y, d.z, d.psi, th, 0, d.h + 0.0075, cubeLz(d), out);
   slabQuat(d.psi, th, q);
 }
 // state of the sugar cube in the surface set (metres) at film time F

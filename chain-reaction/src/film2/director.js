@@ -8,6 +8,9 @@ import * as L from './layout.js';
 import { slabPoint } from './topple.js';
 import { roadPoint } from './surface/land.js';
 import { carPose, CROSS } from './surface/crossing.js';
+import { R as RE, GLOBE, cubeOnGlobe, globeAngles, slabQuatG } from './space/globe.js';
+import { FL, FLING, cubeLast, cubeFlight, SITE, EARTH_Q_MOON, MOON_POS } from './space/flight.js';
+import { siteHeight } from './space/moonsite.js';
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -60,6 +63,102 @@ function shake(tau, t0, amp, decay = 5) {
   return [e * Math.sin(t * 71 + 1.3) * Math.sin(t * 13), e * Math.sin(t * 83 + 0.4), e * Math.sin(t * 59 + 2.1) * Math.cos(t * 17)];
 }
 const kx = (k) => K.slabs[k].x;
+
+
+// ── space helpers (km) ──
+// monotone cubic through knots [[F, value], …] (Fritsch–Carlson): smooth time-lapse ramps
+function mono(knots) {
+  const n = knots.length, x = knots.map(k => k[0]), y = knots.map(k => k[1]);
+  const d = [], m = new Array(n).fill(0);
+  for (let i = 0; i < n - 1; i++) d.push((y[i + 1] - y[i]) / (x[i + 1] - x[i]));
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] > 0 ? 2 / (1 / d[i - 1] + 1 / d[i]) : 0;
+  return (F) => {
+    if (F <= x[0]) return y[0] + m[0] * (F - x[0]);
+    if (F >= x[n - 1]) return y[n - 1] + m[n - 1] * (F - x[n - 1]);
+    let i = 0; while (F > x[i + 1]) i++;
+    const h = x[i + 1] - x[i], t = (F - x[i]) / h, t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * y[i] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * y[i + 1] + (t3 - t2) * h * m[i + 1];
+  };
+}
+const v3 = (v) => [v.x, v.y, v.z];
+// cube-cam on the globe: offsets (km) in the frame of the slab the cube is on (across, up = radial, forward). The
+// camera is rigidly attached to the cube (it moves at hundreds of m/s: a lagging follow would lose it); only the
+// frame's orientation is smoothed
+function cubeFrameG(tau) {
+  const st = cubeOnGlobe(tau); const i = st.slab;
+  const A = GLOBE.fr[st.hop ? i - 1 : i], B = GLOBE.fr[i], u = st.hop ? st.u : 1;
+  const fw = A.fw.clone().lerp(B.fw, u).normalize(), upv = st.pos.clone().normalize();
+  fw.addScaledVector(upv, -fw.dot(upv)).normalize();
+  return { c: v3(st.pos), fw: v3(fw), up: v3(upv) };
+}
+function smoothFrame(frameAt, F, lag) {
+  const fw = new THREE.Vector3(...follow((f) => frameAt(f).fw, F, lag)), up = new THREE.Vector3(...follow((f) => frameAt(f).up, F, lag));
+  up.normalize(); fw.addScaledVector(up, -fw.dot(up)).normalize();
+  const ac = new THREE.Vector3().crossVectors(up, fw);
+  return { fw: v3(fw), up: v3(up), ac: v3(ac) };
+}
+function cubeCamG(F, tauAt, { side = 0, back = 0, up = 0, lead = 0, drop = 0, lag = 0.15, focal = 24 }) {
+  const c = cubeFrameG(tauAt(F)).c, fr = smoothFrame((f) => cubeFrameG(tauAt(f)), F, lag);
+  const pos = add3(add3(add3(c, fr.ac, side), fr.fw, -back), fr.up, up);
+  const target = add3(add3(c, fr.fw, lead), fr.up, -drop);
+  return { pos, target, focal, up: fr.up };
+}
+// cube-cam looking in a fixed direction of the cube's frame (yaw towards +across, pitch up, degrees)
+function cubeCamDir(F, tauAt, { side = 0, back = 0, up = 0, yaw = 0, pitch = 0, focal = 16, lag = 0.15, frameAt = (t) => cubeFrameG(t) }) {
+  const c = frameAt(tauAt(F)).c, fr = smoothFrame((f) => frameAt(tauAt(f)), F, lag);
+  const pos = add3(add3(add3(c, fr.ac, side), fr.fw, -back), fr.up, up);
+  const y = yaw * Math.PI / 180, p = pitch * Math.PI / 180;
+  const d = add3(add3(add3([0, 0, 0], fr.fw, Math.cos(y) * Math.cos(p)), fr.ac, Math.sin(y) * Math.cos(p)), fr.up, Math.sin(p));
+  return { pos, target: add3(pos, d, 0.001), focal, up: fr.up };
+}
+// the top of the last slab as a moving frame (up = its top face normal), frozen at the fling
+function topFrame41(tau) {
+  const t = Math.min(tau, FL.tauF), a = globeAngles(t)[41], f = GLOBE.fr[41];
+  const up = f.up.clone().multiplyScalar(Math.cos(a)).addScaledVector(f.fw, Math.sin(a));
+  const fw = f.fw.clone().multiplyScalar(Math.cos(a)).addScaledVector(f.up, -Math.sin(a));
+  return { up, fw, ac: f.ac.clone() };
+}
+const cubeL = (tau) => v3(cubeLast(tau).pos);
+// the Moon site: local metres (x east, y up, z away from the Earth) → km
+const siteW = (x, y, z) => v3(SITE.pos.clone().addScaledVector(SITE.east, x / 1000).addScaledVector(SITE.n, y / 1000).addScaledVector(SITE.toE, -z / 1000));
+// a slow screen-time tumble for the coasting cube (its position runs on time-lapse, its spin does not)
+const TUMBLE_AX = new THREE.Vector3(0.6, 0.3, 0.74).normalize();
+const tumble = (F) => new THREE.Quaternion().setFromAxisAngle(TUMBLE_AX, 0.4 + (F - 69.6) * 0.75);
+// ground-following point at the site: height above the regolith (metres)
+const siteG = (x, y, z) => siteW(x, siteHeight(x, z) + y, z);
+// flight seconds since the fling during the coast shot: D41 lands at T ≈ 520 s (F ≈ 70.2), then nine hours in two seconds
+function coastT(F) {
+  return 560 * Math.pow(26000 / 560, Math.pow(smooth(69.6, 72.6, F) * 0.35 + (F - 69.6) / 3.0 * 0.65, 1.15));
+}
+// the landing: falls in, bounces twice in lunar gravity, settles (local metres)
+const LAND = { Ftd: 73.45, g: 1.62, vin: [-0.30, -1.15, -0.05], b1: [-0.13, 0.52, -0.02], b2: [-0.05, 0.19, -0.01] };
+function landPath(F) {
+  const g = LAND.g, hc = 0.0075;
+  const gy = (x, z) => siteHeight(x, z, Math.max(0.002, Math.hypot(x - SITE.apex[0], z - SITE.apex[1]) * 0.01)) + hc;
+  const t = F - LAND.Ftd;
+  const p0 = [SITE.spot[0], gy(SITE.spot[0], SITE.spot[1]), SITE.spot[1]];
+  const T1 = 2 * LAND.b1[1] / g, T2 = 2 * LAND.b2[1] / g;
+  const p1 = [p0[0] + LAND.b1[0] * T1, 0, p0[2] + LAND.b1[2] * T1]; p1[1] = gy(p1[0], p1[2]);
+  const p2 = [p1[0] + LAND.b2[0] * T2, 0, p1[2] + LAND.b2[2] * T2]; p2[1] = gy(p2[0], p2[2]);
+  let p, spin;
+  if (t < 0) { p = [p0[0] + LAND.vin[0] * t, p0[1] + LAND.vin[1] * t - 0.5 * g * t * t, p0[2] + LAND.vin[2] * t]; spin = t * 5.5; }
+  else if (t < T1) { const v = LAND.b1; p = [p0[0] + v[0] * t, p0[1] + v[1] * t - 0.5 * g * t * t + (p1[1] - p0[1]) * t / T1, p0[2] + v[2] * t]; spin = t * 2.2; }
+  else if (t < T1 + T2) { const v = LAND.b2, u = t - T1; p = [p1[0] + v[0] * u, p1[1] + v[1] * u - 0.5 * g * u * u + (p2[1] - p1[1]) * u / T2, p1[2] + v[2] * u]; spin = T1 * 2.2 + u * 0.9; }
+  else { const u = Math.min(1, (t - T1 - T2) / 0.25); p = [p2[0] + LAND.b2[0] * 0.04 * u, p2[1], p2[2] + LAND.b2[2] * 0.04 * u]; spin = T1 * 2.2 + T2 * 0.9; }
+  // orientation: tumbling in, then settling flat with a final yaw
+  const settle = smooth(-0.05, T1 + T2 + 0.2, t);
+  const qT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0.7, 0.2, 0.68).normalize(), spin);
+  const qS = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.35);
+  const q = qT.clone().slerp(qS, settle);
+  return { p, q, t, T1, T2, p0 };
+}
+const LAND_END = landPath(LAND.Ftd + 5).p;
+const SITE_Q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(SITE.east, SITE.n, SITE.toE.clone().negate()));
+function landCube(F) {
+  const L = landPath(F);
+  return { pos: siteW(L.p[0], L.p[1], L.p[2]), quat: SITE_Q.clone().multiply(L.q) };
+}
 
 const INTERIOR = { interior: true, kitchen: true };
 // the dandelion (its head) and the direction it faces the line from
@@ -169,13 +268,61 @@ const SHOTS = [
     cam: (F, u, tau, tauAt) => cubeCam(F, tauAt, { side: 0.55, back: 0.25, up: 0.16, lead: 0.4, drop: 0.12, lag: 0.008, focal: 30 }),
     lens: (F, u, c, tau) => ({ focus: dist(c.pos, cubeAt(F, tau)), fstop: 11 }),
     shadow: (F, u, tau) => { const c = cubeAt(F, tau); return { center: [c[0], c[1] * 0.6, c[2]], radius: 1600, depth: 9000 }; }, treesAt: [400, 2800], nMax: 3 },
-  // ── (placeholders for the later acts, being built) ──
-  { name: 'test-aerial', f0: 57.0, f1: 60, set: 'surface', kitchen: false,
-    cam: (F) => ({ pos: [380, 260, -250], target: [-60, 60, 600], focal: 24 }),
-    lens: () => ({ focus: 900, fstop: 8 }), shadow: () => ({ center: [-50, 80, 500], radius: 700, depth: 3000 }) },
-  { name: 'test-mountain', f0: 60, f1: 120, set: 'surface', kitchen: false,
-    cam: (F) => ({ pos: [3500, 4200, 1500], target: [-300, 1500, 9000], focal: 24 }),
-    lens: () => ({ focus: 8000, fstop: 8 }), shadow: () => ({ center: [-300, 2000, 8000], radius: 9000, depth: 30000 }) },
+  // ── ACT IV: space ──
+  // the edge of space: the cube on top of the 57 km slab, looking back down the fallen line towards the valley
+  { name: 'stratos', f0: 57.0, f1: 61.0, set: 'space', trees: false, deck: true, tau: mono([[57.0, 206.0], [59.0, 216.0], [61.0, 245.0]]),
+    cam: (F, u, tau, tauAt) => cubeCamDir(F, tauAt, { side: -0.00006, back: 0.0001, up: 0.00002, yaw: 22, pitch: lerp(9, 4, smooth(57, 61, F)), focal: 16 }),
+    look: () => ({ exposure: 1.35 }),
+    lens: (F, u, c, tau) => ({ focus: Math.max(1e-4, dist(c.pos, v3(cubeOnGlobe(tau).pos))), fstop: 16 }),
+    shadow: (F, u, tau) => { const c = v3(cubeOnGlobe(tau).pos); return { center: c, radius: 0.0015, depth: 0.02 }; }, nMax: 5 },
+  // from orbit, time-lapse: the line marches over the curve of the Earth, each slab half as tall again
+  { name: 'orbit', f0: 61.0, f1: 66.0, set: 'space', trees: false, hideCube: true,
+    tau: (F) => 245 * Math.pow(1455 / 245, Math.pow((F - 61.0) / 5.0, 1.1)),
+    cam: (F, u) => { const k = easeIO(u);
+      return { pos: lerp3([2600, 7600, -700], [5200, 11800, -2600], k), target: lerp3([-300, 6250, 700], [-1500, 5200, 2300], k), focal: lerp(28, 30, k) }; },
+    lens: (F, u, c) => ({ focus: dist(c.pos, c.target), fstop: 8 }),
+    shadow: () => ({ center: [-1500, 5600, 2200], radius: 4500, depth: 30000 }), nMax: 3,
+    envAt: () => { const p = new THREE.Vector3(-1500, 5600, 2200).setLength(RE + 150); return [p.x, p.y, p.z]; } },
+  // the last one: 5 000 km, seen from 20 000 km out with its foot on the limb. It tips over like a clock hand; the
+  // glint at its top is the sugar cube — at the fling it keeps going, 12 km/s, while the domino comes down
+  { name: 'fling', f0: 66.0, f1: 69.6, set: 'space', trees: false, minSlab: 22, hideCube: true,
+    tau: mono([[66.0, 1545], [67.4, 1660], [68.1, 1702], [69.6, 2211]]),
+    glint: (F, u, tau) => 9.0 * (1 - 0.4 * smooth(1690, 2200, tau)),
+    cam: (F, u) => { const f = GLOBE.fr[41], B = v3(f.pos), k = easeIO(u);
+      const pos = add3(add3(add3(B, v3(f.ac), lerp(11500, 12500, k)), v3(f.fw), lerp(-3600, -2600, k)), v3(f.up), lerp(-900, -400, k));
+      const target = add3(add3(B, v3(f.up), lerp(1700, 1200, k)), v3(f.fw), lerp(2300, 3300, k));
+      return { pos, target, focal: 32, up: v3(f.up) }; },
+    lens: (F, u, c) => ({ focus: dist(c.pos, c.target), fstop: 8 }),
+    cubePath: (F, tau) => { const s = cubeLast(tau); return { pos: v3(s.pos), quat: s.quat }; },
+    envAt: () => { const f = GLOBE.fr[41]; return add3(v3(f.pos), v3(f.up), 400); },
+    shadow: () => { const f = GLOBE.fr[41]; return { center: add3(v3(f.pos), v3(f.up), 1500), radius: 5500, depth: 40000 }; }, nMax: 7 },
+  // looking back past the tumbling cube: the last domino comes down across the planet; then nine hours of coasting
+  // in two seconds, the Earth falling away
+  { name: 'coast', f0: 69.6, f1: 72.6, set: 'space', trees: false, minSlab: 30,
+    tau: (F) => FL.tauF + coastT(F),
+    cam: (F, u, tau) => { const T = coastT(F), c = v3(cubeFlight(T).pos);
+      const toE = new THREE.Vector3(-c[0], -c[1], -c[2]).normalize();
+      const side = new THREE.Vector3().crossVectors(toE, new THREE.Vector3(0.2, 1, 0.1).normalize()).normalize();
+      const k = smooth(69.6, 71.8, F);
+      const pos = add3(add3(c, v3(toE), -0.00016), v3(side), 0.00005);
+      return { pos, target: add3(add3(c, v3(toE), 0.0001), v3(side), lerp(-0.00004, 0, k)), focal: lerp(20, 35, k) }; },
+    lens: (F, u, c) => ({ focus: 0.00017, fstop: 32 }),
+    cubePath: (F) => { const s = cubeFlight(coastT(F)); return { pos: v3(s.pos), quat: tumble(F) }; },
+    shadow: (F) => { const c = v3(cubeFlight(coastT(F)).pos); return { center: c, radius: 0.0005, depth: 10 }; }, nMax: 5 },
+  // the Moon: it comes down in the dust, bounces twice in one-sixth gravity, and settles; the Earth has risen
+  { name: 'moon', f0: 72.6, f1: 77.0, set: 'space', trees: false, tau: () => 2300, moonSite: 'wedge',
+    earthQ: EARTH_Q_MOON, sunDir: v3(SITE.sun),
+    cam: (F, u) => { const k = easeIO(smooth(73.8, 77.0, F)), P2 = LAND_END;
+      const px = P2[0], pz = P2[2] + lerp(1.7, 1.45, k), hc = siteHeight(px, pz) + 0.03, D = 6.0;
+      return { pos: siteW(px, hc, pz), target: siteW(px, hc + D * Math.tan(1.0 * Math.PI / 180), pz - D), focal: 180, up: v3(SITE.n) }; },
+    lens: (F, u, c) => ({ focus: Math.max(0.0005, dist(c.pos, landCube(F).pos)), fstop: 64 }),
+    cubePath: (F) => { const s = landCube(F); return { pos: s.pos, quat: s.quat }; },
+    look: () => ({ exposure: 1.15 }),
+    shadow: () => ({ center: siteW(LAND_END[0] - 0.2, 0.03, LAND_END[2]), radius: 0.0007, depth: 0.01 }), nMax: 5 },
+  // ── (placeholder for the later acts, being built) ──
+  { name: 'space-test', f0: 77.0, f1: 120, set: 'space', trees: false, tau: (F) => (globalThis.__tau ?? 1300),
+    cam: (F) => ({ pos: [2500, 9000, -3000], target: [-1500, 5800, 2200], focal: 35 }),
+    lens: () => ({ focus: 5000, fstop: 8 }), shadow: () => ({ center: [-1500, 6000, 2000], radius: 5000, depth: 20000 }) },
 ];
 
 // line clock per shot: tau: (F, u, tau0) => τ, or 'real' (τ = F); τ0 = the previous shot's τ at the cut
@@ -221,6 +368,8 @@ export function makeDirector(sets) {
       interior: !!shot.interior, kitchen: shot.kitchen !== false, beams: shot.beams,
       look: shot.look ? shot.look(F, u, tau) : null, shadow: shot.shadow ? shot.shadow(F, u, tau) : null, terrain: shot.terrain ? shot.terrain(F, u) : null,
       shutter: shot.shutter, nMax: shot.nMax, hideCube: shot.hideCube, garden: shot.garden, grass: shot.grassC, maxSlab: shot.maxSlab, volMax: shot.volMax, trees: shot.trees, treesC: shot.treesC, treesR: shot.treesR, grassMode: shot.grassMode, clouds: shot.clouds, dandelion: shot.dandelion,
+      glint: shot.glint ? shot.glint(F, u, tau) : 0, deck: !!shot.deck, envAt: shot.envAt ? shot.envAt(F, u, tau) : null, minSlab: shot.minSlab, cubePath: shot.cubePath ? (f, t) => shot.cubePath(f, t) : null, earthQ: shot.earthQ, sunDir: shot.sunDir, moonSite: shot.moonSite,
+      landT: shot.moonSite ? F - LAND.Ftd : null, landO: shot.moonSite ? landPath(LAND.Ftd).p0 : null,
     };
   }
   return { FPS: TL.FPS, DURATION: TL.DURATION, frames: Math.round(TL.DURATION * TL.FPS), shots, frame };

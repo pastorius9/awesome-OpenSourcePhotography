@@ -36,14 +36,21 @@ export function dominoMaterial({ body = EBONY, pip = IVORY, vals = [6, 6], dims 
   m.userData.vals = new THREE.Vector2(vals[0], vals[1]);
   m.userData.dims = new THREE.Vector3(...dims);
   m.userData.scale = { value: scale };
+  m.userData.yOff = { value: 0 };      // geometry translated by −yOff (e.g. origin at the top edge): pips stay put
+  // deck: (x, z, r², on) in unit slab coordinates — the top face is cut away within r of (x, z), where a small
+  // precise patch takes over (a 5 000 km slab seen from 3 cm: its own vertices are too far away for float32)
+  m.userData.deck = { value: new THREE.Vector4(0, 0, 0, 0) };
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uVals = { value: m.userData.vals };
     sh.uniforms.uDims = { value: m.userData.dims };
     sh.uniforms.uScale = m.userData.scale;
-    sh.vertexShader = 'varying vec3 vLoc; varying vec3 vLocN;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLoc = position; vLocN = normal;');
+    sh.uniforms.uYOff = m.userData.yOff;
+    sh.uniforms.uDeck = m.userData.deck;
+    sh.vertexShader = 'uniform float uYOff; varying vec3 vLoc; varying vec3 vLocN;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLoc = position + vec3(0.0, uYOff, 0.0); vLocN = normal;');
     sh.uniforms.uPip = { value: pip };
-    sh.fragmentShader = 'uniform vec2 uVals; uniform vec3 uDims; uniform float uScale; uniform vec3 uPip; varying vec3 vLoc; varying vec3 vLocN;\n' + NOISE_GLSL + PIPS + sh.fragmentShader
+    sh.fragmentShader = 'uniform vec2 uVals; uniform vec3 uDims; uniform float uScale; uniform vec3 uPip; uniform vec4 uDeck; varying vec3 vLoc; varying vec3 vLocN;\n' + NOISE_GLSL + PIPS + sh.fragmentShader
       .replace('#include <map_fragment>', /* glsl */`
+        if (uDeck.w > 0.5 && vLocN.y > 0.7) { vec2 dd = vLoc.xz - uDeck.xy; if (dot(dd, dd) < uDeck.z) discard; }
         float pipMask = 0.0, groove = 0.0, spin = 0.0, Hb = 0.0;
         {
           float face = step(0.6, abs(vLocN.z));
@@ -86,7 +93,7 @@ export function dominoMaterial({ body = EBONY, pip = IVORY, vals = [6, 6], dims 
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 1.0, spin);')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= 1.0 - 0.6 * max(pipMask, groove);\n#endif');
   };
-  m.customProgramCacheKey = () => 'domino4';
+  m.customProgramCacheKey = () => 'domino5';
   return m;
 }
 
