@@ -14,7 +14,7 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 const page = await browser.newPage({ viewport: { width: +W, height: +H } });
 page.on('console', m => { if ((m.type() === 'error' || m.type() === 'warning') && !m.text().includes('GL Driver')) console.log('console:', m.type(), m.text().slice(0, 400)); });
 page.on('pageerror', e => console.log('pageerror:', e.message));
-await page.goto(`http://localhost:${port}/index.html?w=${W}&h=${H}&${extra}`);
+await page.goto(`http://localhost:${port}/${process.env.PAGE || 'index.html'}?w=${W}&h=${H}&${extra}`);
 await page.waitForFunction(() => window.__status === 'ready' || String(window.__status).startsWith('error'), null, { timeout: 900000, polling: 500 });
 const st = await page.evaluate(() => window.__status);
 if (st !== 'ready') { console.log(st); await browser.close(); srv.close(); process.exit(1); }
