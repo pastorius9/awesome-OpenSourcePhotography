@@ -392,7 +392,11 @@ const SHOTS = [
       const t = lerp3(add3(lerp3(m, e, 0.6), [0, 1, 0], 0.2), [-47.0, 16.5, 58.0], easeIO(smooth(77.9, 80.4, F)));
       return { pos: kv(p), target: kv(t), focal: lerp(50, 42, k) }; },
     lens: (F, u, c) => { const k = easeIO(smooth(77.7, 80.4, F)); const b = orreryBalls(F);
-      return { focus: lerp(dist(c.pos, kv(lerp3(b.moon, b.earth, 0.3))), dist(c.pos, kv(b.bulb)), k), fstop: lerp(32, 11, k) }; },
+      const focus = lerp(dist(c.pos, kv(lerp3(b.moon, b.earth, 0.3))), dist(c.pos, kv(b.bulb)), k);
+      // focused under two focal lengths away: the renderer frames as if focused at infinity (no focus breathing),
+      // and its thin-lens blur would then be (1 + a) / (1 - a) times what a real lens framing this picture gives
+      const a = Math.min(0.9, c.focal * 1e-3 / focus);
+      return { focus, fstop: lerp(32, 11, k) * (1 + a) / (1 - a) }; },
     shadow: () => ({ center: kv([-44, 14, 57]), radius: 0.35, depth: 12 }), nMax: 5 },
   // the moth leaves the frame for the bulb, circles it, and clips the Moon — which whirls round the Earth
   { name: 'moth', f0: 80.4, f1: 84.4, set: 'surface', ...INTERIOR, hideCube: true, tau: () => 3000,
