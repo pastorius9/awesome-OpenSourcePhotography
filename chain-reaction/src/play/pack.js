@@ -40,8 +40,18 @@ export function decodePack(buf) {
   return new Bake(index, vals, frames, events);
 }
 
-// gzip bytes (ArrayBuffer) → Bake
-export async function unpack(gz) {
+// the pack as gzip bytes, or as base64 text of them (web hosts that serve only text and media types) → Bake
+export async function unpack(buf) {
+  let gz = new Uint8Array(buf);
+  if (!(gz[0] === 0x1f && gz[1] === 0x8b)) {
+    const b64 = new TextDecoder().decode(gz).trim();
+    if (Uint8Array.fromBase64) gz = Uint8Array.fromBase64(b64);
+    else {
+      const bin = atob(b64);
+      gz = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) gz[i] = bin.charCodeAt(i);
+    }
+  }
   const raw = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   return decodePack(raw);
 }

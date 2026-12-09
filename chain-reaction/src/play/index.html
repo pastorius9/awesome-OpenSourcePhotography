@@ -73,6 +73,11 @@ select option{background:#1d1813;color:var(--ink)}
 #chapters button.on{color:var(--ink);border-color:var(--ink)}
 #chapters button.on b{color:var(--mute)}
 .notes{padding-top:clamp(28px,4vw,56px);padding-bottom:clamp(28px,4vw,56px)}
+.film{background:var(--deep);padding-top:clamp(24px,3.4vw,48px);padding-bottom:clamp(24px,3.4vw,48px);margin-top:clamp(20px,3vw,40px)}
+.film .head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 32px;margin-bottom:14px}
+.film .head p{margin:0;max-width:60ch;color:var(--mute);font-size:15px}
+.film h2{margin:0}
+#film{display:block;width:100%;aspect-ratio:1920/804;object-fit:cover;background:#000}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:24px clamp(24px,3vw,48px)}
 h2{margin:0 0 8px;font-size:18px;font-weight:600;line-height:1.3}
 .notes p{margin:0;color:var(--mute);font-size:15px;text-wrap:pretty}
@@ -140,6 +145,7 @@ kbd{font:inherit;color:var(--mute)}
 
 <nav class="band" aria-label="장면"><div class="wrap" id="chapters"></div></nav>
 
+<!--FILM-->
 <section class="notes band"><div class="wrap grid">
   <article>
     <h2>움직임은 물리 엔진이 계산했어요</h2>
@@ -162,7 +168,7 @@ kbd{font:inherit;color:var(--mute)}
 <script>
 {
   // start the two big downloads right away and show their progress; player.js takes the bytes from here
-  const SIZES = /*SIZES*/{"bake.pack":1800000,"soundtrack.mp3":1400000}/*END*/;
+  const SIZES = /*SIZES*/{"bake.txt":2400000,"soundtrack.mp3":1400000}/*END*/;
   const got = {}, tot = {};
   const bar = document.getElementById('lbar'), txt = document.getElementById('ltext');
   const show = () => {
@@ -186,7 +192,7 @@ kbd{font:inherit;color:var(--mute)}
     for (const p of parts) { out.set(p, o); o += p.length; }
     return out.buffer;
   });
-  window.__pre = { bake: get('bake.pack'), audio: get('soundtrack.mp3') };
+  window.__pre = { bake: get('bake.txt'), audio: get('soundtrack.mp3') };
   window.__pre.bake.catch((e) => { txt.textContent = '데이터를 받지 못했어요: ' + e.message; });
 }
 </script>

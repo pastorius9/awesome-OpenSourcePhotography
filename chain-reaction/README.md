@@ -39,7 +39,7 @@ and the page shows its download as real progress.
 > 같은 장면을 브라우저에서 실시간으로 재생할 수도 있습니다. 화면을 드래그하면 감독이 고르지 않은 각도에서도 볼 수 있어요.
 
 ```bash
-tools/build_web.sh            # → out/web: index.html, player.js, bake.pack, soundtrack.mp3, poster.jpg (~4 MB)
+tools/build_web.sh            # → out/web: index.html, player.js, bake.txt, soundtrack.mp3, poster.jpg (+ film.mp4)
 node tools/serve.mjs 8123     # then open http://localhost:8123/out/web/
 ```
 

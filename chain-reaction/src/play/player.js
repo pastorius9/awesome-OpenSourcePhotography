@@ -150,6 +150,7 @@ async function start(saved = {}) {
       if (playing) return;
       if (ended || cur >= D - 0.05) { cur = 0; ended = false; }
       started = true; playing = true;
+      if (film && !film.paused) film.pause();
       startClock(cur);   // the picture starts at once on the wall clock…
       settleUntil = performance.now() + 1200;
       showHint();
@@ -169,6 +170,8 @@ async function start(saved = {}) {
     }
 
     // ── controls ──
+    const film = document.getElementById('film');   // the offline-rendered film, when the page carries it
+    if (film) film.addEventListener('play', () => pause());
     const ICON = { play: '#i-play', pause: '#i-pause', replay: '#i-replay' };
     let lastChapter = -1;
     const chapterStarts = CHAPTERS.map(([name]) => (world.director.shots.find(s => s.name === name) || { f0: 0 }).f0);
