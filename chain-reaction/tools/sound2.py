@@ -12,6 +12,7 @@ Everything is synthesized here (modal impacts, filtered noise, a few simple inst
     python3 tools/sound2.py [cues=out/audio2/cues.json] [out=out/audio2/soundtrack.wav]
 """
 import json
+import os
 import sys
 import wave
 
@@ -246,10 +247,10 @@ for e in EV:
         put(sfx_in, click(note(n, 6), sp), F, 0.55 if k == 'click' else 0.6, -0.2 + 0.08 * e['k'])
         put(mus, celesta(note(n, 5), 3.0, 0.6), F, 0.10, -0.1 + 0.05 * e['k'])
     elif k == 'book_thud':
-        put(sfx_in, slowed(thud(note(-2, 3), 1.0), sp), F, 0.8, 0.15)
+        put(sfx_in, slowed(thud(note(-2, 3), 1.0), sp), F, 0.45, 0.15)
         put(mus, celesta(note(-2, 5), 3.0, 0.6), F, 0.10)
     elif k == 'book_spoon':
-        put(sfx_in, slowed(thud(note(-1, 3), 1.3), sp), F, 0.9, 0.2)
+        put(sfx_in, slowed(thud(note(-1, 3), 1.3), sp), F, 0.5, 0.2)
         put(sfx_in, slowed(porcelain(3300, 0.6), sp) * 0.4, F + 0.02, 0.5, 0.2)
         put(mus, celesta(note(-1, 5), 3.0, 0.6), F, 0.10)
     elif k == 'launch':
@@ -315,7 +316,7 @@ for e in EV:
         x = bp(rng.standard_normal(len(t)), 420, 1.5) * wb * np.minimum(1, t / 0.3) * np.minimum(1, (dur - t) / 0.4)
         put(sfx_in, x, F, 0.10, -0.2)
     elif k == 'orrery_bump':
-        put(sfx_in, mixin(porcelain(2900, 1.2) * 0.6, thud(600, 0.2) * 0.2), F, 0.35, 0.1)
+        put(sfx_in, mixin(porcelain(2900, 1.2) * 0.6, thud(600, 0.2) * 0.2), F, 0.25, 0.1)
         # the moon arm whirring round: a small mechanical buzz, slowing
         dur = 4.0; t = tt(dur); rate = 9 * np.exp(-t * 0.85) + 0.3
         ph = np.cumsum(rate) / SR
@@ -339,7 +340,7 @@ for e in EV:
             x[s0:s0 + 4096] = lp(n[max(0, s0 - 8192):s0 + 4096], fc)[-len(n[s0:s0 + 4096]):]
         crack = (rng.uniform(size=len(t)) < 0.0015 * u) * rng.standard_normal(len(t)) * 3
         x = (x * 2.5 + hp(crack, 800)) * u ** 1.6
-        put(dry, x, F, 0.5, 0.0)
+        put(dry, x, F, 0.32, 0.0)
     elif k == 'meteor':
         # electrophonic hiss, heard with the light (a real, rare effect), and the valley's air
         dur = 3.3; t = tt(dur); env = np.minimum(1, t / 0.15) * np.exp(-np.maximum(0, t - 2.2) / 0.3)
@@ -350,14 +351,15 @@ for e in EV:
     elif k == 'home_whoosh':
         put(sfx_in, slowed(whoosh(0.5, 400, 3000, 2.0), 0.35), F - 0.3, 0.35, 0.3)
     elif k == 'tink2':
-        put(sfx_in, slowed(porcelain(4186.0 * 0.5 * 2 ** (7 / 12) * 2, 1.8), 0.36), F, 0.6, 0.1)
+        # the same porcelain note as the first tink, a little closer: in the hush after the sky it needs no more level
+        put(sfx_in, slowed(porcelain(4186.0 * 0.5 * 2 ** (7 / 12) * 2, 1.8), 0.36), F, 0.2, 0.1)
     elif k == 'plop':
         t = tt(0.12)
         f = 650 + 900 * (t / 0.12) ** 1.5
         x = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / 0.04) + burst(0.12, 0.02, 300, 5000) * 0.6
-        put(sfx_in, slowed(x, 0.36) * 1.2, F, 0.7, 0.0)
+        put(sfx_in, slowed(x, 0.36) * 1.2, F, 0.42, 0.0)
         t = tt(1.5); sp2 = lp(rng.standard_normal(len(t)), 1800) * np.exp(-t / 0.35)
-        put(sfx_in, sp2, F + 0.05, 0.12, 0.0)
+        put(sfx_in, sp2, F + 0.05, 0.09, 0.0)
 
 # ── the clock's tick before the alarm, the room, the birds, the wind ──
 for tk in np.arange(0.35, 5.0, 0.5):
@@ -424,7 +426,9 @@ for k2, (t0, n) in enumerate(changes):
     i0 = int(t0 * SR); m = min(len(x), NS - i0)
     pad[i0:i0 + m] += (x * env)[:m] * 0.07
 pad = lp(pad, 3500)
-mus[0] += pad * pad_gain; mus[1] += np.roll(pad, 240) * pad_gain
+# width without a comb: mid is the pad, side its 90°-shifted twin, so a phone's mono speaker still hears all of it
+pad_side = np.imag(signal.hilbert(pad)) * 0.45
+mus[0] += (pad + pad_side) * pad_gain * 0.913; mus[1] += (pad - pad_side) * pad_gain * 0.913
 # coast and Moon: a thin high fifth, very quiet
 thin = (np.sin(2 * np.pi * 1046.5 * T) + np.sin(2 * np.pi * 1568 * T) * 0.7) * 0.012
 thin_env = np.interp(T, [69.6, 70.2, 76.5, 77.0], [0, 1, 1, 0], left=0, right=0)
@@ -502,10 +506,20 @@ if len(sys.argv) > 3:
 # peak limiter at −1 dBFS so a transient never pulls the whole film down
 mix = np.stack([hp(mix[0], 22), hp(mix[1], 22)])
 mix = mix[:, :int(DUR * SR)]
-blk = SR // 2
-rms = np.array([np.sqrt(np.mean(mix[:, i:i + blk] ** 2)) for i in range(0, mix.shape[1], blk)])
-ref = np.percentile(rms, 95)
-mix *= 10 ** (-12 / 20) / ref                    # the loudest stretches sit near −12 dBFS RMS
+# level: the programme's integrated loudness (ITU-R BS.1770: K-weighted, gated) set to −15 LUFS, so the limiter
+# only ever catches the odd transient instead of riding the loud passages
+def _kw(y):
+    y = signal.lfilter([1.53512485958697, -2.69169618940638, 1.19839281085285], [1.0, -1.69065929318241, 0.73248077421585], y, axis=1)
+    return signal.lfilter([1.0, -2.0, 1.0], [1.0, -1.99004745483398, 0.99007225036621], y, axis=1)
+_ms = (_kw(mix) ** 2).sum(axis=0)
+_c = np.concatenate([[0.0], np.cumsum(_ms)]); _b = int(0.4 * SR)
+_z = np.array([(_c[i + _b] - _c[i]) / _b for i in range(0, len(_ms) - _b, _b // 4)])
+_l = -0.691 + 10 * np.log10(_z + 1e-20)
+_z = _z[_l > -70]
+_rel = -0.691 + 10 * np.log10(_z.mean()) - 10
+_I = -0.691 + 10 * np.log10(_z[-0.691 + 10 * np.log10(_z) > _rel].mean())
+mix *= 10 ** ((-15.0 - _I) / 20)
+print('programme loudness %.1f LUFS -> -15.0' % _I)
 ceil = 10 ** (-1 / 20)
 pk = np.max(np.abs(mix), axis=0)
 look = int(0.004 * SR)
@@ -524,6 +538,8 @@ for i in range(0, len(g), 64):                  # block-wise release (fast enoug
 mix *= gs
 mix = np.clip(mix, -ceil, ceil)
 print('limiter: max reduction %.1f dB, %.1f%% of samples reduced' % (-20 * np.log10(gs.min()), 100 * np.mean(gs < 0.999)))
+if os.environ.get('LIMDUMP'):
+    np.save(os.environ['LIMDUMP'], gs[::SR // 100])        # the limiter's gain at 100 Hz, for a mix report
 with wave.open(OUT, 'wb') as w:
     w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR)
     w.writeframes((mix.T * 32767).astype('<i2').tobytes())
