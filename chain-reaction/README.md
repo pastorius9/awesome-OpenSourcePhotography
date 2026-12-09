@@ -27,9 +27,25 @@ of books. The books topple into a rainbow line of 101 dominoes, which feeds a fi
 | Direction | `src/render/director.js` | 23 shots, slow-motion ramps keyed to physics events (down to 0.11×), orbit framing, automatic f-stops for the wanted depth of field, handheld drift, and lighting cues from sunset to the bulb. |
 | Sound | `tools/audio_cues.mjs`, `tools/sound.py` | Each of the ~2,300 collisions becomes a synthesized sound: modal models of wood, glass, steel, tin, copper and paper, with rolling noise driven by speed. Sounds are pitched and stretched by the slow motion, panned and attenuated from the camera, and passed through a synthetic room and hall reverb. Ambience is birds and then crickets. The score takes the first two notes of *Für Elise* under the title, and the closing cadence answers the machine's phrase. |
 
+## Play it live
+
+The same world also runs in real time in any browser with WebGL 2: `src/play/` is a player that draws the film
+live at the screen's frame rate, follows the director's cut in sync with the soundtrack, and lets you drag to look
+around, zoom, and jump between chapters. It shares the scene, lighting and post-processing with the offline renderer
+(`src/render/world.js`); only the motion blur is left out, since that needs up to seven renders per frame. The 32 MB
+physics bake is packed into 1.8 MB for the web (`tools/pack_bake.py`: quantized, predicted, varint-coded, gzipped),
+and the page shows its download as real progress.
+
+> 같은 장면을 브라우저에서 실시간으로 재생할 수도 있습니다. 화면을 드래그하면 감독이 고르지 않은 각도에서도 볼 수 있어요.
+
+```bash
+tools/build_web.sh            # → out/web: index.html, player.js, bake.pack, soundtrack.mp3, poster.jpg (~4 MB)
+node tools/serve.mjs 8123     # then open http://localhost:8123/out/web/
+```
+
 ## Reproduce
 
-Requires Node 20+, Python 3 with numpy and scipy, ffmpeg, and Playwright with Chromium.
+Requires Node 20+, Python 3 with numpy, scipy and Pillow, ffmpeg, and Playwright with Chromium.
 
 ```bash
 npm install

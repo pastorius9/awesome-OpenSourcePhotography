@@ -1,13 +1,8 @@
-// Entry point: builds the world, exposes a frame-accurate render API for the offline capture.
+// Offline entry point: builds the world (world.js) and exposes a frame-accurate render API with motion blur for
+// the headless capture (tools/render.mjs).
 import * as THREE from 'three';
-import { installPCSS } from './pcss.js';
 import { Bake } from './bake.js';
-import { makeMaterials } from './materials.js';
-import { buildRoom, makeEnvironment, SUN_DIR } from './room.js';
-import { buildMachine } from './scene.js';
-import { Post } from './post.js';
-import { makeDirector } from './director.js';
-import * as L from '../layout.js';
+import { createWorld } from './world.js';
 
 const qs = new URLSearchParams(location.search);
 const W = +(qs.get('w') || 1920), H = +(qs.get('h') || 804);
@@ -16,126 +11,12 @@ const STEP_PX = +(qs.get('step') || 8);
 const noGap = qs.has('nogap');
 const status = (s) => { window.__status = s; };
 
-// Opening title: thin, widely tracked capitals, drawn once into a texture.
-function makeTitle(W, H) {
-  const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d');
-  g.clearRect(0, 0, W, H);
-  const size = Math.round(H * 0.052);
-  g.font = `200 ${size}px "Inter Display", "Inter", sans-serif`;
-  g.fillStyle = 'rgba(246, 238, 226, 1)';
-  g.textAlign = 'center'; g.textBaseline = 'middle';
-  const text = 'CHAIN  REACTION';
-  const track = size * 0.42;
-  const widths = [...text].map(ch => g.measureText(ch).width + track);
-  const total = widths.reduce((a, b) => a + b, 0) - track;
-  let x = W / 2 - total / 2;
-  const y = H * 0.5;
-  for (let k = 0; k < text.length; k++) { g.fillText(text[k], x + widths[k] / 2 - track / 2, y); x += widths[k]; }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.NoColorSpace; t.flipY = true; t.needsUpdate = true;
-  return t;
-}
-
 async function init() {
   status('init');
-  installPCSS();
-  const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: true });
-  renderer.setPixelRatio(1);
-  renderer.setSize(W, H);
-  document.body.appendChild(renderer.domElement);
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.BasicShadowMap;
-  renderer.toneMapping = THREE.NoToneMapping;
-
-  const scene = new THREE.Scene();
-  status('environment');
-  const envTex = makeEnvironment(renderer);
-  scene.environment = envTex;
-  scene.environmentIntensity = 0.55;
-  const room = buildRoom();
-  scene.add(room.group);
-  status('materials');
-  const M = makeMaterials();
-  status('bake');
   const bake = await Bake.load('/bake/bake');
-  status('machine');
-  const machine = buildMachine(M, bake, { texture: envTex, maxLod: Math.log2(envTex.image?.width || envTex.source?.data?.width || 512) || 9 });
-  scene.add(machine.root);
-
-  // ── lights ──
-  const sun = new THREE.DirectionalLight(new THREE.Color(1.0, 0.80, 0.58), 3.2);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096);
-  sun.shadow.bias = -0.00015;
-  sun.shadow.normalBias = 0.025;
-  scene.add(sun, sun.target);
-  const sunAngle = 1.1 * Math.PI / 180; // apparent size of the (window-diffused) sun
-  function aimSun(center, radius) {
-    const c = center.clone();
-    const dist = 700;
-    sun.target.position.copy(c);
-    sun.position.copy(c).addScaledVector(SUN_DIR, -dist);
-    const cam = sun.shadow.camera;
-    // snap to texels to keep shadows stable while the focus moves
-    const texel = (2 * radius) / sun.shadow.mapSize.x;
-    const m = new THREE.Matrix4().lookAt(sun.position, sun.target.position, new THREE.Vector3(0, 1, 0));
-    const inv = m.clone().invert();
-    const lc = c.clone().applyMatrix4(inv);
-    lc.x = Math.round(lc.x / texel) * texel; lc.y = Math.round(lc.y / texel) * texel;
-    const snapped = lc.applyMatrix4(m);
-    sun.target.position.copy(snapped);
-    sun.position.copy(snapped).addScaledVector(SUN_DIR, -dist);
-    cam.left = -radius; cam.right = radius; cam.top = radius; cam.bottom = -radius;
-    cam.near = dist - 450; cam.far = dist + 450;
-    cam.updateProjectionMatrix();
-    sun.shadow.radius = (cam.far - cam.near) * Math.tan(sunAngle / 2) / (2 * radius);
-    sun.target.updateMatrixWorld(); sun.updateMatrixWorld();
-  }
-  aimSun(new THREE.Vector3(-20, 20, 0), 190);
-
-  // the bulb lights the table through a wide downward cone (its socket and cord stay dark, as they would
-  // behind the bulb's own neck)
-  const bulbLight = new THREE.SpotLight(new THREE.Color(1.0, 0.56, 0.24), 0, 0, 66 * Math.PI / 180, 0.75, 2);
-  bulbLight.position.set(L.BULB.x, L.BULB.y - 1.2, L.BULB.z);
-  bulbLight.target.position.set(L.BULB.x - 4, 0, L.BULB.z + 6);
-  bulbLight.castShadow = false;
-  bulbLight.shadow.mapSize.set(2048, 2048);
-  bulbLight.shadow.camera.near = 2; bulbLight.shadow.camera.far = 400;
-  bulbLight.shadow.bias = -0.0006; bulbLight.shadow.normalBias = 0.02; bulbLight.shadow.radius = 1.5;
-  scene.add(bulbLight, bulbLight.target);
-
-  const camera = new THREE.PerspectiveCamera(35, W / H, 1, 4000);
-  const post = new Post(renderer, W, H, qs.has('msaa') ? +qs.get('msaa') : 4);
-
-  // ── state setters ──
-  const api = {
-    renderer, scene, camera, post, sun, bulbLight, machine, bake, room, M,
-    setTime(t) { machine.update(t); },
-    aimSun,
-    setCamera({ pos, target, fov = null, focal = null, roll = 0 }) {
-      camera.position.set(...pos);
-      camera.up.set(0, 1, 0);
-      camera.lookAt(new THREE.Vector3(...target));
-      if (roll) camera.rotateZ(roll);
-      if (focal) camera.fov = 2 * Math.atan(post.params.sensor / 2 / focal) * 180 / Math.PI;
-      else if (fov) camera.fov = fov;
-      const d = camera.position.distanceTo(new THREE.Vector3(...target));
-      camera.near = Math.max(0.5, Math.min(5, d * 0.08));
-      camera.far = 4000;
-      camera.updateProjectionMatrix();
-    },
-    shadowInfo() { return sun.castShadow && sun.shadow.map ? { tex: sun.shadow.map.depthTexture, matrix: sun.shadow.matrix, sunDir: SUN_DIR } : null; },
-    renderToScreen(sub = null) { if (!sun.shadow.map) renderer.render(scene, camera); post.render(scene, camera, api.shadowInfo(), true, sub); },
-    render(sub = null) { if (!sun.shadow.map) renderer.render(scene, camera); post.render(scene, camera, api.shadowInfo(), false, sub); },
-  };
+  const api = createWorld({ W, H, msaa: qs.has('msaa') ? +qs.get('msaa') : 4, bake, status });
+  const { renderer, scene, camera, post, machine, director } = api;
   // ── the film ──
-  const director = makeDirector(bake);
-  api.director = director;
-  const titleTex = makeTitle(W, H);
-  const gain0 = room.gains.map(g => g.value);
-  const sunCol0 = sun.color.clone(), sunColDusk = new THREE.Color(1.0, 0.52, 0.26);
-  const filCold = new THREE.Color(0.02, 0.015, 0.01), filHot = new THREE.Color(1.0, 0.55, 0.22);
   api.frameState = (i) => director.frame(i / director.FPS);
   const camA = new THREE.PerspectiveCamera(35, W / H, 1, 4000), camB = camA.clone(), camC = camA.clone();
   const poseCam = (c, st) => {
@@ -216,27 +97,7 @@ async function init() {
   // set the whole world for film frame i and render it
   api.renderFrame = (i, toScreen = false) => {
     const fr = director.frame(i / director.FPS);
-    machine.update(fr.S);
-    api.setCamera(fr.cam);
-    const P = post.params;
-    P.focus = fr.dof.focus; P.fstop = fr.dof.fstop; P.focal = fr.dof.focal; P.frame = i;
-    // golden hour → dusk: the sun sinks and reddens, the room darkens, the camera opens up a little
-    const d = fr.dusk;
-    sun.intensity = 3.2 * (1 - 0.72 * d);
-    sun.color.copy(sunCol0).lerp(sunColDusk, d);
-    room.gains.forEach((g, k) => { g.value = gain0[k] * (1 - 0.55 * d); });
-    scene.environmentIntensity = 0.55 * (1 - 0.5 * d);
-    P.exposure = 1.0 + 0.45 * d;
-    // the bulb
-    const b = fr.bulb;
-    bulbLight.intensity = 5200 * b;
-    bulbLight.castShadow = b > 0.02;
-    machine.filMat.color.copy(filCold).lerp(filHot.clone().multiplyScalar(60), Math.min(1, b));
-    machine.bulbGlassMat.uniforms.glow.value = 2.2 * b;
-    machine.bulbGlassMat.uniforms.envIntensity.value = scene.environmentIntensity / 0.55;
-    P.fade = fr.fade;
-    P.title = titleTex; P.titleAlpha = fr.title;
-    aimSun(fr.sunCenter, fr.sunRadius);
+    api.applyFrame(fr, i);
     // motion blur: the shutter interval is sampled n times (n odd, the centre sample last); n and the
     // shutter angle follow the largest on-screen motion so that samples never sit more than ~4 px apart
     const F = i / director.FPS;

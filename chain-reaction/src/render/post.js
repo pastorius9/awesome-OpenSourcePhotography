@@ -16,8 +16,10 @@ function rt(w, h, { type = THREE.HalfFloatType, samples = 0, depth = false, filt
 }
 
 export class Post {
-  constructor(renderer, W, H, msaa = 4) {
+  // opts.lite: no shutter accumulation or motion-vector buffers (single-sample rendering only, e.g. real time)
+  constructor(renderer, W, H, msaa = 4, opts = {}) {
     this.r = renderer; this.W = W; this.H = H;
+    const full = !opts.lite;
     const hw = Math.ceil(W / 2), hh = Math.ceil(H / 2), qw = Math.ceil(W / 4), qh = Math.ceil(H / 4);
     this.scene = rt(W, H, { samples: msaa, depth: true });
     this.scene.depthTexture = new THREE.DepthTexture(W, H, THREE.FloatType);
@@ -28,13 +30,13 @@ export class Post {
     this.dof = rt(hw, hh);
     this.dof2 = rt(hw, hh);
     this.hdr = rt(W, H);
-    this.accum = rt(W, H);
+    this.accum = full ? rt(W, H) : null;
     // motion vectors (px over the shutter) and their 16 px tile maxima, for the shutter-gap filter
-    this.vel = rt(W, H, { depth: true, filter: THREE.NearestFilter });
+    this.vel = full ? rt(W, H, { depth: true, filter: THREE.NearestFilter }) : null;
     this.TILE = 16;
     const tw = Math.ceil(W / this.TILE), th = Math.ceil(H / this.TILE);
-    this.tile = [rt(tw, th, { filter: THREE.NearestFilter }), rt(tw, th)];
-    this.gap = rt(W, H);
+    this.tile = full ? [rt(tw, th, { filter: THREE.NearestFilter }), rt(tw, th)] : [];
+    this.gap = full ? rt(W, H) : null;
     this.bloom = [];
     let bw = hw, bh = hh;
     for (let i = 0; i < 6; i++) { this.bloom.push(rt(bw, bh)); bw = Math.max(1, Math.ceil(bw / 2)); bh = Math.max(1, Math.ceil(bh / 2)); }
@@ -54,7 +56,8 @@ export class Post {
     this._mk();
     const prev = renderer.getRenderTarget();
     renderer.setClearColor(0x000000, 0);
-    for (const t of [this.scene, ...this.ao, ...this.vol, this.dofSrc, this.dof, this.dof2, this.hdr, this.accum, this.vel, ...this.tile, this.gap, ...this.bloom, ...this.bloomUp, this.out]) { renderer.setRenderTarget(t); renderer.clear(); }
+    this.targets = [this.scene, ...this.ao, ...this.vol, this.dofSrc, this.dof, this.dof2, this.hdr, this.accum, this.vel, ...this.tile, this.gap, ...this.bloom, ...this.bloomUp, this.out].filter(Boolean);
+    for (const t of this.targets) { renderer.setRenderTarget(t); renderer.clear(); }
     renderer.setRenderTarget(prev);
   }
 
@@ -532,6 +535,12 @@ export class Post {
     f.aspect.value = W / H; f.lift.value.copy(P.lift); f.gammaV.value.copy(P.gamma); f.gainV.value.copy(P.gain); f.bloomTint.value.copy(P.bloomTint);
     if (P.title) f.tTitle.value = P.title;
     this.pass(this.mFinal, toScreen ? null : this.out);
+  }
+
+  dispose() {
+    for (const t of this.targets) { if (t.depthTexture) t.depthTexture.dispose(); t.dispose(); }
+    for (const v of Object.values(this)) if (v && v.isShaderMaterial) v.dispose();
+    this.quad.geometry.dispose();
   }
 
   read() {
