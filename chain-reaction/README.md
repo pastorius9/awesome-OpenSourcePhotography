@@ -97,6 +97,7 @@ wait                                                               # 2,880 frame
 node tools/audio2_cues.mjs out/audio2/cues.json
 python3 tools/sound2.py out/audio2/cues.json out/audio2/soundtrack.wav
 FPS=24 tools/encode.sh out/final2 out/audio2/soundtrack.wav out/chain-reaction-2.mp4
+SHARE=1 BITRATE=6300k FPS=24 tools/encode.sh out/final2 out/audio2/soundtrack.wav out/chain-reaction-2-share.mp4   # ~100 MB copy
 ```
 
 Previews: `PAGE=film2.html node tools/frames.mjs <dir> 960 402 shots`.
