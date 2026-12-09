@@ -174,6 +174,14 @@ export function cubeSurface(F, angles, tau = null) {
   return cubeOnLine(tau ?? F, angles, st);
 }
 const HOP_F = 0.8;
+// horizontal progress of a hop (0 … 1) at u: none until the rising branch clears the next slab's top by 3 % of the
+// lower slab's height (h0, h1: apex above the take-off and the landing), then eased across
+export function hopAcross(u, k, h0, h1, hA) {
+  const uc = k * (1 - Math.sqrt(Math.max(0, h1 - 0.03 * hA) / h0));
+  if (u <= uc) return 0;
+  const x = Math.min(1, (u - uc) / (1 - uc));
+  return x * x * (3 - 2 * x);
+}
 export function cubeOnLine(tau, angles, st = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), visible: true, phase: '' }) {
   const C = LINE.C, D = LINE.D;
   let i = 0;
@@ -189,7 +197,8 @@ export function cubeOnLine(tau, angles, st = { pos: new THREE.Vector3(), quat: n
       const apex = Math.max(pA.y, pB.y) + 0.16 * a.h;
       const h0 = apex - pA.y, h1 = apex - pB.y;
       const k = Math.sqrt(h0) / (Math.sqrt(h0) + Math.sqrt(h1));     // fraction of the hop to the apex
-      st.pos.lerpVectors(pA, pB, u);
+      // it climbs straight up past the face of the taller slab ahead, and only once clear of its top arcs over
+      st.pos.lerpVectors(pA, pB, hopAcross(u, k, h0, h1, a.h));
       st.pos.y = u < k ? apex - h0 * Math.pow(1 - u / k, 2) : apex - h1 * Math.pow((u - k) / (1 - k), 2);
       st.quat.copy(qA).slerp(qB, u);
       _q2.setFromAxisAngle(_ax.set(1, 0, 0), u * Math.PI * 2 * (i % 3 === 0 ? 2 : 1));

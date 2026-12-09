@@ -83,7 +83,7 @@ export function cubeOnGlobe(tau, angles = null, st = { pos: new THREE.Vector3(),
       const rA = pA.length(), rB = pB.length(), apex = Math.max(rA, rB) + 0.16 * D[i - 1].h / 1000;
       const h0 = apex - rA, h1 = apex - rB, kk = Math.sqrt(h0) / (Math.sqrt(h0) + Math.sqrt(h1));
       const r = u < kk ? apex - h0 * Math.pow(1 - u / kk, 2) : apex - h1 * Math.pow((u - kk) / (1 - kk), 2);
-      st.pos.lerpVectors(pA, pB, u).setLength(r);
+      st.pos.lerpVectors(pA, pB, TL.hopAcross(u, kk, h0, h1, D[i - 1].h / 1000)).setLength(r);
       st.quat.copy(qA).slerp(qB, u);
       st.quat.multiply(_qx.setFromAxisAngle(_X, u * Math.PI * 2 * (i % 3 === 0 ? 2 : 1)));
       st.slab = i; st.u = u; st.hop = true;

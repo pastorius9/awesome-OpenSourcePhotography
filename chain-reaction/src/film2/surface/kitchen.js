@@ -218,8 +218,8 @@ export function buildKitchen({ cubeMat, bulbGlass = null } = {}) {
   // ── the splash of the returning cube (table cm, real time at the plop): a crown of droplets and a central jet ──
   const NS = 46;
   // tea is translucent: lit through, a droplet glows amber rather than reading as a dark bead
-  const dropMat = new THREE.MeshPhysicalMaterial({ color: lin(0.62, 0.33, 0.10), roughness: 0.04, transmission: 0.0, clearcoat: 1.0, clearcoatRoughness: 0.02,
-    emissive: lin(0.55, 0.26, 0.07), emissiveIntensity: 0.55, envMapIntensity: 1.3 });
+  const dropMat = new THREE.MeshPhysicalMaterial({ color: lin(0.52, 0.30, 0.12), roughness: 0.04, transmission: 0.0, clearcoat: 1.0, clearcoatRoughness: 0.02,
+    emissive: lin(0.46, 0.24, 0.08), emissiveIntensity: 0.4, envMapIntensity: 1.3 });
   const drops = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 10), dropMat, NS + 1);
   drops.castShadow = false; drops.receiveShadow = false; drops.frustumCulled = false; T.add(drops);
   const SP = [];

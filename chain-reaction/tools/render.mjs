@@ -29,7 +29,10 @@ for (let i = +from; i < end; i++) {
   if (fs.existsSync(name)) continue;
   const t0 = Date.now();
   const r = await page.evaluate((i) => { const r = window.app.renderFrame(i, true); window.app.renderer.getContext().finish(); return r; }, i);
-  await page.screenshot({ path: name + '.tmp.png' });
+  for (let k = 0; ; k++) {
+    try { await page.screenshot({ path: name + '.tmp.png', timeout: 240000 }); break; }
+    catch (e) { if (k >= 3) throw e; console.log('screenshot retry', i, e.message.slice(0, 80)); }
+  }
   fs.renameSync(name + '.tmp.png', name);
   done++;
   const sec = (Date.now() - t0) / 1000;

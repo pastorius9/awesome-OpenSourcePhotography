@@ -52,7 +52,7 @@ export async function buildSurface(ctx) {
   status('surface: crossing');
   const crossing = buildCrossing(); root.add(crossing.group);
   status('surface: clouds');
-  const clouds = buildClouds(); root.add(clouds.mesh);
+  const clouds = buildClouds(); root.add(clouds.mesh); clouds.setSun(sun);
   const dand = buildDandelion({ pos: [-900, L.terrain().sample(-900, 1450), 1450], gustAt: 46.2, wind: [-0.9, 0.15, 0.25] }); root.add(dand.group);
   const meteor = buildMeteor({ W: ctx.W, H: ctx.H, sunTo: [-L.SUN_DIR.x, -L.SUN_DIR.y, -L.SUN_DIR.z] }); root.add(meteor.group); meteor.group.visible = false;
   status('surface: trees');
@@ -139,7 +139,7 @@ export async function buildSurface(ctx) {
       if (inK) kitchen.pose(F, S);
       kitchen.winLight.visible = !!fr.interior;
       clouds.mesh.visible = !!fr.clouds;
-      if (fr.clouds) { clouds.U.uBase.value = typeof fr.clouds === 'number' ? fr.clouds : 1700; clouds.place(fr.cam.pos[0], fr.cam.pos[2], S, fr.cam.pos[1]); }
+      if (fr.clouds) { clouds.U.uBase.value = typeof fr.clouds === 'number' ? fr.clouds : 1700; clouds.place(fr.cam.pos[0], fr.cam.pos[2], S); }
       meteor.pose(fr.meteor || null, fr.cam.pos, S, fr.cam.focal);
       dand.group.visible = !!fr.dandelion;
       if (fr.dandelion) dand.pose(tau, S);
@@ -157,7 +157,7 @@ export async function buildSurface(ctx) {
     },
     light(fr) { fitShadow(fr.shadow || { center: fr.cam.target, radius: 30, depth: 400 }); },
     look(fr, P, origin, camera) {
-      P.fog.on = true; P.fog.d0 = 1 / 26000; P.fog.H = 1800; P.fog.y0 = 0 - origin.y; P.fog.mie = 0.35; P.fog.max = 0.97;
+      P.fog.on = true; P.fog.d0 = (fr.haze ?? 1) / 26000; P.fog.H = 1800; P.fog.y0 = 0 - origin.y; P.fog.mie = 0.35; P.fog.max = 0.97;
       P.fog.sun.setRGB(1.0, 0.86, 0.68).multiplyScalar(2.2); P.fog.sunDir.copy(L.SUN_DIR); P.fog.sky = skyTable.texture;
       P.exposure = 1.0; P.bloom = 0.04; P.aoStrength = 0.8; P.aoRadius = 0.035; P.aoMaxR = 25;
       P.fogDensity = 0; P.clouds = false;

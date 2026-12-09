@@ -210,6 +210,8 @@ const LHEAD = (() => { const p = (LD[21].psi + LD[22].psi) / 2; return [Math.sin
 const LLEFT = [LHEAD[2], 0, -LHEAD[0]];
 const PEAKS = globalThis.__PEAKS = { side: -5600, along: 900, alt: 2600, ahead: 900, ty: 1250, focal: 32, drift: 700 };
 const SKY = globalThis.__SKY = { az0: -105, az1: -70, el0: 6, el1: 14, dist: 0.2, focal: 28, sx: 0.12, sy: -0.06, fstop: 11 };
+// stratos: looking across the slab's top, the limb of the Earth and the stars at left, the 57 km slab's wall at right
+const STRAT = globalThis.__STRAT = { yaw: 75, pitch: -4, focal: 16 };
 // the centre of the alarm clock's dial (world), wherever its walk has taken it
 const clockDial = (F) => { const cp = TL.clockPose(F); return kv([TL.K.clock.x + cp.dx + 1.75, 6.3 + cp.hop, TL.K.clock.z]); };
 // the dandelion (its head) and the direction it faces the line from
@@ -310,16 +312,16 @@ const SHOTS = [
     shadow: () => ({ center: DAND.head(), radius: 0.6, depth: 40 }), treesAt: [-700, 1500], grass: [-900.1, 1449.95], nMax: 5 },
   // above a sea of cloud: side-on to the line, the 1.5 km domino (the cube riding its top) tips onto the 2.2 km one;
   // beyond them the 3 km, 5 km and 7 km slabs stand out of the cloud tops, marching off to the mountains
-  { name: 'peaks', f0: 48.5, f1: 53.0, set: 'surface', kitchen: false, tau: rateTau([[48.5, 1.0], [53.0, 1.1]]), clouds: 950,
+  { name: 'peaks', f0: 48.5, f1: 53.0, set: 'surface', kitchen: false, tau: rateTau([[48.5, 1.0], [53.0, 1.1]]), clouds: 500, haze: 0.35,
     cam: (F, u) => { const P = PEAKS, k = easeIO(u), m = LMID, h = LHEAD, l = LLEFT;
       const pos = add3(add3(add3(m, l, P.side), h, P.along + P.drift * (k - 0.5)), [0, 1, 0], P.alt);
       const target = add3(add3(m, h, P.ahead + 0.6 * P.drift * (k - 0.5)), [0, 1, 0], P.ty);
       return { pos, target, focal: P.focal }; },
-    lens: () => ({ focus: 5000, fstop: 8 }),
-    shadow: () => ({ center: [600, 1400, 4200], radius: 5000, depth: 20000 }), treesAt: [1300, 3700], treesR: 2200, nMax: 3 },
+    lens: () => ({ focus: 5000, fstop: 8 }), look: () => ({ contrast: 1.16, saturation: 1.12, exposure: 0.96 }),
+    shadow: () => ({ center: [200, 1400, 3800], radius: 6500, depth: 20000 }), treesAt: [1300, 3700], treesR: 2200, nMax: 3 },
   // the sugar cube is flung off the top of the 1.5 km slab as it strikes, and sails up over the 2.2 km one:
   // the camera rides with it, the sea of cloud a kilometre and a half below
-  { name: 'skyhop', f0: 53.0, f1: 57.0, set: 'surface', kitchen: false, tau: rateTau([[53.0, 0.95], [57.0, 0.95]]), clouds: 950,
+  { name: 'skyhop', f0: 53.0, f1: 57.0, set: 'surface', kitchen: false, tau: rateTau([[53.0, 0.95], [57.0, 0.95]]), clouds: 500, haze: 0.35,
     cam: (F, u, tau) => { const S = SKY, k = easeIO(u), c = cubeAt(F, tau), h = LHEAD, l = LLEFT;
       const a = lerp(S.az0, S.az1, k) * Math.PI / 180, e = lerp(S.el0, S.el1, k) * Math.PI / 180;
       const d = [h[0] * Math.cos(a) * Math.cos(e) + l[0] * Math.sin(a) * Math.cos(e), Math.sin(e), h[2] * Math.cos(a) * Math.cos(e) + l[2] * Math.sin(a) * Math.cos(e)];
@@ -327,12 +329,12 @@ const SHOTS = [
       const fwd = norm3([-d[0], -d[1], -d[2]]), rt = norm3(cross3(fwd, [0, 1, 0])), up2 = cross3(rt, fwd);
       const target = add3(add3(add3(c, fwd, 1.0), rt, S.sx), up2, S.sy);
       return { pos, target, focal: S.focal }; },
-    lens: (F, u, c, tau) => ({ focus: dist(c.pos, cubeAt(F, tau)) * 1.04, fstop: SKY.fstop }),
+    lens: (F, u, c, tau) => ({ focus: dist(c.pos, cubeAt(F, tau)) * 1.04, fstop: SKY.fstop }), look: () => ({ contrast: 1.16, saturation: 1.12, exposure: 0.96 }),
     shadow: (F, u, tau) => { const c = cubeAt(F, tau); return { center: [c[0], c[1] * 0.6, c[2]], radius: 1600, depth: 9000 }; }, treesAt: [400, 2800], nMax: 3 },
   // ── ACT IV: space ──
   // the edge of space: the cube on top of the 57 km slab, looking back down the fallen line towards the valley
   { name: 'stratos', f0: 57.0, f1: 61.0, set: 'space', trees: false, deck: true, tau: mono([[57.0, 206.0], [59.0, 216.0], [61.0, 245.0]]),
-    cam: (F, u, tau, tauAt) => cubeCamDir(F, tauAt, { side: -0.00006, back: 0.0001, up: 0.00002, yaw: 22, pitch: lerp(9, 4, smooth(57, 61, F)), focal: 16 }),
+    cam: (F, u, tau, tauAt) => cubeCamDir(F, tauAt, { side: -0.00006, back: 0.0001, up: 0.00002, yaw: STRAT.yaw, pitch: STRAT.pitch, focal: STRAT.focal }),
     look: () => ({ exposure: 1.35 }),
     lens: (F, u, c, tau) => ({ focus: Math.max(1e-4, dist(c.pos, v3(cubeOnGlobe(tau).pos))), fstop: 16 }),
     shadow: (F, u, tau) => { const c = v3(cubeOnGlobe(tau).pos); return { center: c, radius: 0.0015, depth: 0.02 }; }, nMax: 5 },
@@ -504,7 +506,7 @@ export function makeDirector(sets) {
       shot: shot.name, set: shot.set, F, S, u, tau, cam, lens,
       interior: !!shot.interior, kitchen: shot.kitchen !== false, beams: shot.beams,
       look: shot.look ? shot.look(F, u, tau) : null, shadow: shot.shadow ? shot.shadow(F, u, tau) : null, terrain: shot.terrain ? shot.terrain(F, u) : null,
-      shutter: shot.shutter, nMax: shot.nMax, hideCube: shot.hideCube, garden: shot.garden, grass: shot.grassC, maxSlab: shot.maxSlab, volMax: shot.volMax, trees: shot.trees, treesC: shot.treesC, treesR: shot.treesR, grassMode: shot.grassMode, clouds: shot.clouds, dandelion: shot.dandelion,
+      shutter: shot.shutter, nMax: shot.nMax, hideCube: shot.hideCube, garden: shot.garden, grass: shot.grassC, maxSlab: shot.maxSlab, volMax: shot.volMax, trees: shot.trees, treesC: shot.treesC, treesR: shot.treesR, grassMode: shot.grassMode, clouds: shot.clouds, haze: shot.haze, dandelion: shot.dandelion,
       glint: shot.glint ? shot.glint(F, u, tau) : 0, deck: !!shot.deck, envAt: shot.envAt ? shot.envAt(F, u, tau) : null, minSlab: shot.minSlab, cubePath: shot.cubePath ? (f, t) => shot.cubePath(f, t) : null, earthQ: shot.earthQ, sunDir: shot.sunDir, moonSite: shot.moonSite,
       caramel: shot.caramel ? shot.caramel(F, u, tau) : 0, glow: shot.glow ? shot.glow(F, u, tau) : 0, title: shot.title ? shot.title(F, u) : 0,
       plasma: shot.plasma ? shot.plasma(F) : null, meteor: shot.meteor ? shot.meteor(F) : null, noBlur: shot.noBlur,
