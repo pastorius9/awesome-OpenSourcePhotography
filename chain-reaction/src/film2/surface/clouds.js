@@ -64,6 +64,10 @@ export function buildClouds({ base = 1700, R = 45000 } = {}) {
     tHeight: { value: hTex }, uSize: { value: T.SZ }, uR: { value: R },
     tShadow: { value: null }, uShadowM: { value: new THREE.Matrix4() }, uShadowOn: { value: 0 }, uDebug: { value: 0 },
     uGain: { value: 1.2 },
+    // look: cavity darkening, single-scatter share and its extinction, bounce, skylight colour, fine-detail scale
+    // (softer crevices, more of the diffuse multiple scattering, a less blue shade: cumulus, not a snowfield)
+    uCavK: { value: 0.25 }, uSSw: { value: 0.45 }, uSigSS: { value: 0.028 }, uBounceK: { value: 0.13 },
+    uSkyCol: { value: new THREE.Color(0.19, 0.29, 0.53) }, uFine: { value: 1.0 },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms: U, alphaToCoverage: true, side: THREE.DoubleSide,
@@ -83,6 +87,7 @@ export function buildClouds({ base = 1700, R = 45000 } = {}) {
       }`,
     fragmentShader: NOISE_GLSL + CLOUD_GLSL + /* glsl */`
       uniform vec3 uSun, uSunCol; uniform sampler2D tHeight, tShadow; uniform float uSize, uR, uShadowOn, uDebug, uGain; uniform mat4 uShadowM;
+      uniform float uCavK, uSSw, uSigSS, uBounceK, uFine; uniform vec3 uSkyCol;
       varying vec3 vP; varying vec3 vRW; varying float vR;
       float hAt(vec2 xz){ return texture2D(tHeight, xz / uSize + 0.5).r; }
       float slabShadow(vec3 rw){
@@ -105,7 +110,8 @@ export function buildClouds({ base = 1700, R = 45000 } = {}) {
         // ones (zero-mean) at the pixel's
         float sp = max(0.016 * vR, 4.0);
         vec4 w = vec4(smoothstep(2.0, 5.0, 1700.0 / sp), smoothstep(2.0, 5.0, 560.0 / sp), smoothstep(1.5, 4.0, 190.0 / mpp), smoothstep(1.5, 4.0, 58.0 / mpp));
-        float w5 = smoothstep(1.5, 4.0, 20.0 / mpp);
+        float w5 = smoothstep(1.5, 4.0, 20.0 / mpp) * uFine;
+        w.w *= uFine;
         vec3 cx = cloudCtx(p0);
         // cover: ragged gaps, thinning where the ground rises through the deck, fading at the far rim
         float fine = gfbm(p0 / 90.0 + uWind / 90.0, 2);
@@ -153,8 +159,8 @@ export function buildClouds({ base = 1700, R = 45000 } = {}) {
         float sl = slabShadow(rwL);
         float cosT = dot(uSun, V);
         float ph = 0.62 * hgr(cosT, 0.55) + 0.38 * hgr(cosT, -0.2);
-        float Tss = exp(-0.035 * Ls), Tms = exp(-0.006 * Ls);
-        float sunL = (0.55 * Tss * ph + 0.45 * Tms) * sl;
+        float Tss = exp(-uSigSS * Ls), Tms = exp(-0.006 * Ls);
+        float sunL = (uSSw * Tss * ph + (1.0 - uSSw) * Tms) * sl;
         // skylight from above, bounce from the cloud around; both fall off into the creases and the depths
         float e = clamp(mpp, 3.0, 200.0);
         float h0 = cloudH(pL.xz, cx, 4, w, 0.0);
@@ -167,11 +173,11 @@ export function buildClouds({ base = 1700, R = 45000 } = {}) {
         float lamb = clamp(0.45 + 0.75 * dot(nb, uSun), 0.3, 1.15);
         sunL *= mix(1.0, lamb, 0.6);
         float h3 = cloudH(pL.xz, cx, 3, w, 0.0);
-        float cav = 0.6 + 0.4 * smoothstep(-70.0, 30.0, h3 - hb);
+        float cav = 1.0 - uCavK + uCavK * smoothstep(-70.0, 30.0, h3 - hb);
         float amb = cav * exp(-0.012 * max(depthL, 0.0));
         vec3 sunRad = uSunCol * vec3(1.0, 1.02, 1.07) * (0.92 / 3.14159);
-        vec3 sky = vec3(0.18, 0.29, 0.56) * (0.5 + 0.5 * n.y);
-        vec3 bounce = vec3(0.85, 0.84, 0.82) * 0.10 * (0.6 + 0.4 * Tms);
+        vec3 sky = uSkyCol * (0.5 + 0.5 * n.y);
+        vec3 bounce = vec3(0.85, 0.84, 0.82) * uBounceK * (0.6 + 0.4 * Tms);
         vec3 c = (sunRad * sunL + (sky + bounce) * amb) * uGain;
         if (uDebug > 0.5) c = uDebug < 1.5 ? vec3(Tss, Tms, sl) : uDebug < 2.5 ? vec3(od / 4.0, cav, amb) : n * 0.5 + 0.5;
         gl_FragColor = vec4(c, a);
