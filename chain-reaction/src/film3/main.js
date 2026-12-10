@@ -153,8 +153,9 @@ async function init() {
     const F = i / director.FPS;
     const fr = director.frame(F);
     // debugging: ?cam=px,py,pz,tx,ty,tz,focal overrides the camera (the set's units), the lens stopped down
-    if (qs.get('cam')) {
-      const v = qs.get('cam').split(',').map(Number);
+    const camQ = api.camOverride || qs.get('cam');
+    if (camQ) {
+      const v = camQ.split(',').map(Number);
       fr.cam = { pos: v.slice(0, 3), target: v.slice(3, 6), focal: v[6] || 35 };
       fr.lens = { focus: Math.hypot(v[3] - v[0], v[4] - v[1], v[5] - v[2]), fstop: 22 };
       fr.noBlur = true;

@@ -40,7 +40,7 @@ function mergeSimple(list) {
   return geo;
 }
 
-export function buildTrees({ max = 26000 } = {}) {
+export function buildTrees({ max = 26000, skip = null } = {}) {
   const group = new THREE.Group(); group.name = 'trees';
   const kinds = ['broad', 'spruce', 'poplar'];
   const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.88 });
@@ -91,6 +91,7 @@ export function buildTrees({ max = 26000 } = {}) {
         if (z > -14 && z < 30 && Math.abs(x) < 22) continue;                    // the garden
         if (corridor(x, z) < clearHalf(z)) continue;                            // the line's fall zone
         if (roadDist(x, z).d < 9) continue;
+        if (skip && skip(x, z)) continue;
         const alt = T.sample(x, z);
         if (alt > 1750) continue;
         const fo = forest(x, z) + 0.12 * Math.min(1, Math.max(0, (alt - 60) / 180));

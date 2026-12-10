@@ -346,7 +346,7 @@ export class Post {
           vec3 c = sc.xyz / sc.w;
           float lit = 1.0;
           if (c.x > 0.0 && c.x < 1.0 && c.y > 0.0 && c.y < 1.0 && c.z > 0.0) lit = step(texture2D(tShadow, c.xy).r, c.z + 0.002);
-          if (winOn > 0.5) lit *= winMask(s);
+          if (winOn > 0.5) { lit *= winMask(s); if (winX.y > 0.5 && s.z + winO.z > winP.x) lit = 0.0; }
           acc += lit * (2.0 * t + 0.02);
         }
         acc = acc / float(NS) * L;
@@ -354,7 +354,7 @@ export class Post {
         float g = 0.55; float phase = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cosT, 1.5) / 12.566;
         gl_FragColor = vec4(vec3(acc * (phase + 0.02)), 1.0);
       }`, { ...cam, tDepth: U(null), tShadow: U(null), projInv: U(new THREE.Matrix4()), viewInv: U(new THREE.Matrix4()), shadowM: U(new THREE.Matrix4()), camPos: U(new THREE.Vector3()), sunDir: U(new THREE.Vector3()), frame: U(0), maxDist: U(600),
-      winOn: U(0), winR: U([0, 1, 2, 3].map(() => new THREE.Vector4())), winP: U(new THREE.Vector4(0, 1, 1, 0)), winS: U(new THREE.Vector3(0, -1, -1)), winO: U(new THREE.Vector3()), winT: U(new THREE.Vector4()), winA: U(0.003),
+      winOn: U(0), winR: U([0, 1, 2, 3].map(() => new THREE.Vector4())), winP: U(new THREE.Vector4(0, 1, 1, 0)), winS: U(new THREE.Vector3(0, -1, -1)), winO: U(new THREE.Vector3()), winT: U(new THREE.Vector4()), winA: U(0.003), winG: U(new THREE.Vector4()), winX: U(new THREE.Vector4()),
       spotN: U(0), spotPos: U([0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3())), spotDir: U([0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3(0, -1, 0))),
       spotCol: U([0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3())), spotCone: U([0, 1, 2, 3, 4, 5].map(() => new THREE.Vector2(0.9, 0.95))) });
     this.mVolBlur = this._mat(/* glsl */`
@@ -683,7 +683,7 @@ ${near ? `
       sp.slice(0, 6).forEach((o, k) => { v.spotPos.value[k].copy(o.pos); v.spotDir.value[k].copy(o.dir).normalize(); v.spotCol.value[k].set(o.col[0], o.col[1], o.col[2]); v.spotCone.value[k].set(Math.cos(o.outer), Math.cos(o.inner)); });
       if (!sp.length) { v.tShadow.value = shadowInfo.tex; v.shadowM.value.copy(shadowInfo.matrix); v.sunDir.value.copy(shadowInfo.sunDir); }
       v.winOn.value = shadowInfo.win ? 1 : 0;
-      if (shadowInfo.win) for (const k of ['winR', 'winP', 'winS', 'winO', 'winT', 'winA']) v[k].value = shadowInfo.win[k].value;
+      if (shadowInfo.win) for (const k of ['winR', 'winP', 'winS', 'winO', 'winT', 'winA', 'winG', 'winX']) if (shadowInfo.win[k]) v[k].value = shadowInfo.win[k].value;
       v.maxDist.value = P.volMaxDist ?? 600;
       this.pass(this.mVol, this.vol[0]);
       const vb = this.mVolBlur.uniforms;

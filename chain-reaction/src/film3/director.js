@@ -9,8 +9,9 @@ import { dist, lerp, lerp3, ease, easeIO, easeOut, smooth, follow, add3, sub3, n
 import { SHOTS_A } from './shots/home.js';
 import { SHOTS_B } from './shots/bowling.js';
 import { SHOTS_D } from './shots/diner.js';
+import { SHOTS_C } from './shots/control.js';
 
-const SHOTS = [...SHOTS_A, ...SHOTS_B, ...SHOTS_D];
+const SHOTS = [...SHOTS_A, ...SHOTS_B, ...SHOTS_D, ...SHOTS_C];
 
 export function makeDirector(sets) {
   const shots = SHOTS.filter(s => sets[s.set]);

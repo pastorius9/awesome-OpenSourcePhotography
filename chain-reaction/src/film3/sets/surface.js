@@ -18,6 +18,19 @@ import { NOISE_GLSL } from '../../film2/glsl.js';
 import { buildKitchen } from '../surface/kitchen.js';
 import { buildGnome } from '../surface/gnome.js';
 import { PAD, flattenPad, buildPad } from '../surface/pad.js';
+import * as LC from '../lcc/layout.js';
+import { buildLcc } from '../lcc/build.js';
+
+// the launch complex is kept clear of trees: round the pad, round the control centre, and the strip between them
+function siteClear(x, z) {
+  if (Math.hypot(x - PAD.x, z - PAD.z) < 260) return true;
+  const A = LC.LCC;
+  if (Math.hypot(x - A.x, z - A.z) < 70) return true;
+  const ax = PAD.x - A.x, az = PAD.z - A.z, len = Math.hypot(ax, az);
+  const t = ((x - A.x) * ax + (z - A.z) * az) / (len * len);
+  if (t < 0 || t > 1) return false;
+  return Math.abs((x - A.x) * az - (z - A.z) * ax) / len < 60 + 0.1 * t * len;
+}
 
 export async function buildSurface(ctx) {
   const { renderer, status } = ctx;
@@ -52,7 +65,7 @@ export async function buildSurface(ctx) {
   const clouds = buildClouds(); root.add(clouds.mesh); clouds.setSun(sun);
   const meteor = buildMeteor({ W: ctx.W, H: ctx.H, sunTo: [-L.SUN_DIR.x, -L.SUN_DIR.y, -L.SUN_DIR.z] }); root.add(meteor.group); meteor.group.visible = false;
   status('surface: trees');
-  const trees = buildTrees(); root.add(trees.group);
+  const trees = buildTrees({ skip: siteClear }); root.add(trees.group);
   trees.place(0, 60, 1400);
   status('surface: ball');
   const ball = redBall(TL.BALL_R); root.add(ball);
@@ -62,6 +75,10 @@ export async function buildSurface(ctx) {
   // the pad and the rocket (filled in by the launch module)
   const pad = await buildPad(ctx);
   if (pad) root.add(pad.group);
+  // the launch control centre (its firing room looks down the valley at the pad)
+  status('surface: launch control');
+  const lcc = buildLcc(ctx, { sunDir: L.SUN_DIR }); root.add(lcc.group);
+  let curLcc = false;
 
   const sunAngle = 0.53 * Math.PI / 180;
 
@@ -93,6 +110,38 @@ export async function buildSurface(ctx) {
     ball.visible = true;
   }
 
+  // ── the firing room's light probe, over the launch console (two bounces of the sun let in by the glass) ──
+  status('surface: launch control probe');
+  let envLcc = null;
+  {
+    kitchen.group.visible = false; garden.group.visible = false; green.group.visible = false; ball.visible = false;
+    root.position.set(0, 0, 0); root.updateMatrixWorld(true);
+    for (const o of house.origins) o.value.set(0, 0, 0);
+    terrain.place(LC.LCC.x, LC.LCC.z + 200, LC.LCC.x, LC.LCC.z, 3.0);
+    trees.place(Math.round(LC.LCC.x / 100) * 100, Math.round((LC.LCC.z + 100) / 100) * 100, 1400);
+    const F0 = LC.L_START + 0.3;
+    lcc.pose({ F: F0, lcc: true }, LC.lccTime(F0), new THREE.Vector3());
+    curLcc = true;
+    fitShadow({ center: LC.lw(0, 1.0, -5.5), radius: 11, depth: 40, bias: -0.0001 });
+    const crt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    const cc = new THREE.CubeCamera(0.05, 8000, crt);
+    cc.position.set(...LC.lw(LC.DESK.x + 0.35, 1.4, LC.DESK.z - 0.25)); scene.add(cc);
+    dome.visible = true;
+    scene.environment = envOut; scene.environmentIntensity = 1.0;
+    renderer.shadowMap.needsUpdate = true;
+    const pm = new THREE.PMREMGenerator(renderer);
+    lcc.setEnv(envOut, 0.0);
+    cc.update(renderer, scene);
+    const e1 = pm.fromCubemap(crt.texture);
+    lcc.setEnv(e1.texture, 1.0);
+    cc.update(renderer, scene);
+    envLcc = pm.fromCubemap(crt.texture).texture;
+    lcc.setEnv(envLcc, 1.0);
+    e1.dispose(); pm.dispose(); scene.remove(cc); crt.dispose();
+    kitchen.group.visible = true; garden.group.visible = true; green.group.visible = true; ball.visible = true;
+    curLcc = false;
+  }
+
   function fitShadow(sh) {
     const c = new THREE.Vector3(...sh.center), radius = sh.radius, depth = sh.depth || Math.max(60, radius * 3);
     const dist = depth;
@@ -109,7 +158,7 @@ export async function buildSurface(ctx) {
     cam.near = Math.max(0.01, dist - depth); cam.far = dist + depth;
     cam.updateProjectionMatrix();
     sun.shadow.radius = (cam.far - cam.near) * Math.tan(sunAngle / 2) / (2 * radius) * 0.5;
-    sun.shadow.bias = -0.00008 * (400 / depth) - 0.00002;
+    sun.shadow.bias = sh.bias ?? (-0.00008 * (400 / depth) - 0.00002);
     sun.shadow.normalBias = texel * 1.2;
     sun.target.updateMatrixWorld(); sun.updateMatrixWorld();
   }
@@ -117,7 +166,7 @@ export async function buildSurface(ctx) {
   const _bs = { pos: [0, 0, 0], quat: new THREE.Quaternion(), visible: true, phase: '' };
   const set = {
     name: 'surface', scene, root, units: 1, minNear: 0.0015, far: 4e5,
-    sun, terrain, house, kitchen, garden, green, trees, clouds, meteor, ball, pad, skyU, skyTable, envOut, envKitchen, dome,
+    sun, terrain, house, kitchen, garden, green, trees, clouds, meteor, ball, pad, lcc, skyU, skyTable, envOut, envKitchen, envLcc, dome,
     pose(S, fr, origin) {
       const F = fr.F;
       const tc = fr.terrain || fr.cam.pos;
@@ -150,6 +199,8 @@ export async function buildSurface(ctx) {
       ball.position.set(bs.pos[0], bs.pos[1], bs.pos[2]); ball.quaternion.copy(bs.quat);
       ball.visible = bs.visible && fr.ball !== false;
       if (pad) pad.pose(fr, S, origin);
+      curLcc = !!fr.lcc;
+      lcc.pose(fr, S, origin);
     },
     light(fr) { fitShadow(fr.shadow || { center: fr.cam.target, radius: 30, depth: 400 }); },
     look(fr, P, origin, camera) {
@@ -170,9 +221,17 @@ export async function buildSurface(ctx) {
       const pxPerM = ctx.H / (2 * Math.tan(camera.fov * Math.PI / 360));
       kitchen.dustU.uScale.value = 0.0007 * pxPerM;
       kitchen.dustU.uAmt.value = fr.interior ? 1 : 0;
+      lcc.dustU.uScale.value = 0.0006 * pxPerM;
+      lcc.dustU.uAmt.value = fr.lcc ? (fr.dust ?? 1) : 0;
+      if (fr.lcc) {
+        P.fogDensity = fr.beams ?? 0.05; P.fogColor.setRGB(1.0, 0.88, 0.72); P.volMaxDist = fr.volMax ?? 16;
+        P.exposure = fr.exposure ?? 1.0; P.bloom = 0.06; P.aoRadius = fr.aoR ?? 0.03; P.aoMaxR = fr.aoMax ?? 2.0;
+        P.vignette = 0.3; P.warm = 0.1;
+      }
       if (pad) pad.look?.(fr, P, origin, camera);
     },
     probes(S, fr) {
+      if (fr.lcc) return lcc.probes(S);
       const out = [];
       const F = fr.F;
       out.push({ p: TL.ballState(F).pos, r: TL.BALL_R, spin: 0 });
@@ -191,7 +250,7 @@ export async function buildSurface(ctx) {
       if (pad) for (const p of pad.probes(fr)) out.push(p);
       return out;
     },
-    shadowInfo() { return sun.shadow.map ? { tex: sun.shadow.map.depthTexture, matrix: sun.shadow.matrix, sunDir: L.SUN_DIR } : null; },
+    shadowInfo() { return sun.shadow.map ? { tex: sun.shadow.map.depthTexture, matrix: sun.shadow.matrix, sunDir: L.SUN_DIR, win: curLcc ? lcc.win : undefined } : null; },
   };
   return set;
 }
