@@ -101,3 +101,50 @@ SHARE=1 BITRATE=6300k FPS=24 tools/encode.sh out/final2 out/audio2/soundtrack.wa
 ```
 
 Previews: `PAGE=film2.html node tools/frames.mjs <dir> 960 402 shots`.
+
+---
+
+# CHAIN REACTION II — ONE SMALL PUSH
+
+The sequel, made again: two minutes, again entirely in code, and this time the chain stays small and goes places.
+At 7:00 a.m. the alarm clock walks into a domino. Two books, *CAUSE* and *EFFECT*, fall on a spoon, and the spoon
+catapults a red rubber ball out of the kitchen window. The ball bonks the garden gnome and drops into the putting
+cup. A red bowling ball rolls out of a ball return in a bowling alley and makes a strike, in slow motion; the 4-pin
+teeters and goes over. From the STRIKE! screen we go to a diner's gumball machine. A gumball runs down the counter and
+topples the salt, the pepper, the sugar and the ketchup. The ketchup lands on a turner, and a pancake flies the length
+of the counter and flips the gumball into a pneumatic tube. The tube delivers it to the launch console in mission
+control. It clacks a Newton's cradle, and the cradle nudges a doughnut. The doughnut rolls down the desk and spins down
+like a coin onto the big red button nobody covered: DO NOT PRESS. The countdown runs. The rocket TEASPOON-1 lifts off
+(at home, 1.2 km away, the tea shivers in its cup) and lands on the Moon. There a golf ball starts a low-gravity
+chain: moon slates that grow as they fall, a plank that flings a hammer and a feather (they land together), and a
+sprung golf club that drives a ball towards the Earth. The ball comes home as a meteor. It bonks the gnome again,
+sails in through the window and lands on the teaspoon, and the sugar cube flips into the tea. At 7:02 the alarm rings
+again, and the Moon hangs pale over the valley.
+
+> 알람시계가 도미노를 넘어뜨리는 아침의 작은 연쇄 반응이 정원, 볼링장, 다이너, 발사 관제실을 거쳐 로켓 발사
+> 버튼을 누르고, 달에 착륙한 로켓에서 저중력 연쇄 반응이 이어져 골프공이 지구로 날아와 각설탕을 찻잔에
+> 빠뜨리는 2분짜리 영화입니다. 장소가 바뀔 때마다 음악에 악기가 하나씩 더해집니다. 모든 장면, 물리, 카메라,
+> 렌더링, 효과음, 음악을 코드로 생성했습니다.
+
+## How it is made
+
+| Stage | Where | What |
+|---|---|---|
+| Timeline | `src/film3/timeline.js`, each place's `layout.js` | Every motion is a closed-form function of screen time, or of its place's own clock, which slows down in the slow-motion passages. This covers the dominoes, the spoon catapult, the red ball's bounces, the gumball's run down the counter and the pancake's flight. It also covers the doughnut that rolls, leans and spins down like Euler's disk, the rocket's climb, and the flights on the Moon under 1.62 m/s². |
+| Physics | `src/film3/sim/bowl.mjs` | The strike is simulated with Rapier and baked at 240 Hz: a 7 kg ball and ten 1.53 kg pins, each a convex hull of the regulation profile. The pins fly into the gutters, the kickbacks, the pit and the back cushion. |
+| Places | `src/film3/surface/`, `bowling/`, `diner/`, `lcc/`, `launch/`, `moon/` | The kitchen and garden come from the second film. The bowling alley has five lanes of oiled maple with planar-mirror reflections and a space mural. The diner has an aqua Formica counter, and the morning sun comes through the venetian blinds in stripes. The firing room has three tiers of consoles, with screens drawn in code (AUTO SEQUENCE START, the GO/NO-GO board). The launch pad has its service tower and flame deflector. TEASPOON-1 is a 73 m stainless-steel rocket: welded rings, frost over the tanks, nine engines. On the Moon, the second film's regolith gets dust that flies on clean parabolas, with nothing billowing in the vacuum. |
+| Launch | `src/film3/launch/plume.js` | The flame and the cloud of steam and exhaust are a field of puffs, each a closed-form function of its age. Each frame they are splatted into a density grid, which the post pass ray-marches against the depth buffer. The billow noise rolls out with each puff, and the cloud is lit by the sun, the sky, the ground and the flame's glow. |
+| Engine | `src/film3/main.js`, `src/film2/` | The second film's engine: a reversed-Z float depth buffer, a floating origin and one scene per set in its own units, plus PCSS, SSAO, two-layer depth of field, adaptive motion blur and AgX. |
+| Direction | `src/film3/director.js`, `shots/` | 52 shots in seven places, with slow-motion ramps, focus pulls, match cuts (the putting cup to the ball return, the STRIKE! screen to the gumball machine) and a 34→75 mm zoom to the Moon at the end. |
+| Sound | `tools/audio3_cues.mjs`, `sfx3.py`, `score3.py`, `sound3.py` | The cue exporter lists every sounding event: about 300, with the bowling contacts read off the bake. Each event is synthesized: modal maple, porcelain, steel, rubber, ceramic and glass, rolling noise, air. It is placed from the camera's distance and side, slowed with the slow motion, and put in its room. The rooms are a kitchen, a garden, a bowling hall, a diner, mission control and a valley. The rocket's roar reaches each shot at the speed of sound. In orbit and on the Moon there is no air, so every impact there is a muffled thump. The score is one tune, and each place adds an instrument: celesta, pizzicato bass, brushes, synthesizer, brass and timpani, strings, theremin. It stops dead over the gnome, swells to C major at the *plop*, and the second alarm cuts it off. The mix is at −15 LUFS. |
+
+## Reproduce
+
+```bash
+node src/film3/sim/bowl.mjs                                         # the strike → src/film3/bake/bowl.json
+PAGE=film3.html tools/render_all.sh out/final3 4                    # 2,880 frames at 24 fps (resumable)
+node tools/audio3_cues.mjs                                          # → out/audio3/cues.json
+python3 tools/sound3.py                                             # → out/audio3/soundtrack.wav
+FPS=24 tools/encode.sh out/final3 out/audio3/soundtrack.wav out/chain-reaction-3.mp4
+SHARE=1 BITRATE=6300k FPS=24 tools/encode.sh out/final3 out/audio3/soundtrack.wav out/chain-reaction-3-share.mp4
+```
