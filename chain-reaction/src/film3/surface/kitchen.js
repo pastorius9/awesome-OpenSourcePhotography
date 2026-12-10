@@ -51,11 +51,12 @@ export function buildKitchen({ cubeMat, bulbGlass = null } = {}) {
   for (const o of [cup.cup, cup.tea]) cupBody.add(o);
   for (const o of [...cup.group.children]) if (o !== cupBody && o.isMesh && o.geometry.type === 'TubeGeometry') cupBody.add(o);
   // the tea shivers: standing rings (the cup's own modes) driven by the rumble
-  const vibU = { uVib: { value: 0 } };
+  // (uCalm: the slow surface wobble, turned down for the close look into the cup — its reflections break into blotches)
+  const vibU = { uVib: { value: 0 }, uCalm: { value: 1 } };
   { const m = cup.tea.material, orig = m.onBeforeCompile;
     m.onBeforeCompile = (sh) => { orig(sh); Object.assign(sh.uniforms, vibU);
-      sh.fragmentShader = sh.fragmentShader.replace('uniform float uTime, uRip, uRipT;', 'uniform float uTime, uRip, uRipT, uVib;')
-        .replace('#define TEAH(q) (', '#define TEAH(q) (uVib * 0.05 * (cos(length((q)) * 4.1) * sin(uTime * 83.0) + 0.6 * cos(length((q)) * 7.3 + 0.5) * sin(uTime * 131.0 + 1.0) + 0.35 * cos((q).x * 3.0) * cos((q).y * 3.0) * sin(uTime * 61.0)) + '); };
+      sh.fragmentShader = sh.fragmentShader.replace('uniform float uTime, uRip, uRipT;', 'uniform float uTime, uRip, uRipT, uVib, uCalm;')
+        .replace('#define TEAH(q) (0.012 *', '#define TEAH(q) (uVib * 0.032 * (cos(length((q)) * 4.1) * sin(uTime * 83.0) + 0.6 * cos(length((q)) * 7.3 + 0.5) * sin(uTime * 131.0 + 1.0)) + 0.012 * uCalm *'); };
     m.customProgramCacheKey = () => 'tea3'; }
   const pot = teapot(); pot.position.set(34, 0, 18); pot.rotation.y = 2.6; T.add(pot);
   const bowl = sugarBowl(cubeMat); bowl.position.set(-24, 0, 14); T.add(bowl);
@@ -318,7 +319,7 @@ export function buildKitchen({ cubeMat, bulbGlass = null } = {}) {
     // the splash of the cube's plop
     poseSplash(F, S);
   }
-  return { group: world, T, cup, cupBody, clock, lineParts, spoon, spoonPivot, tsp, tspPivot, endCube, orrery: orr, steam, steamU, dust, dustU, winLight, bulbLight, drops, pose };
+  return { group: world, T, cup, cupBody, clock, lineParts, spoon, spoonPivot, tsp, tspPivot, endCube, orrery: orr, steam, steamU, vibU, dust, dustU, winLight, bulbLight, drops, pose };
 }
 
 // flat rounded slab for the napkin

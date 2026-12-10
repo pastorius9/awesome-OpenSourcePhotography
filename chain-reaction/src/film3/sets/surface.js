@@ -17,7 +17,8 @@ import { lin, latheGeo, smoothProfile } from '../../film2/surface/props.js';
 import { NOISE_GLSL } from '../../film2/glsl.js';
 import { buildKitchen } from '../surface/kitchen.js';
 import { buildGnome } from '../surface/gnome.js';
-import { PAD, flattenPad, buildPad } from '../surface/pad.js';
+import { PAD, flattenPad } from '../surface/pad.js';
+import { buildLaunch } from '../launch/pad.js';
 import * as LC from '../lcc/layout.js';
 import { buildLcc } from '../lcc/build.js';
 
@@ -73,7 +74,8 @@ export async function buildSurface(ctx) {
   const gnome = buildGnome();
   garden.gnome.clear(); garden.gnome.rotation.y = TL.GNOME.yaw; garden.gnome.add(gnome.group);
   // the pad and the rocket (filled in by the launch module)
-  const pad = await buildPad(ctx);
+  status('surface: launch pad');
+  const pad = await buildLaunch(ctx);
   if (pad) root.add(pad.group);
   // the launch control centre (its firing room looks down the valley at the pad)
   status('surface: launch control');
@@ -174,7 +176,7 @@ export async function buildSurface(ctx) {
       for (const o of house.origins) o.value.copy(origin);
       const inK = fr.kitchen !== false;
       kitchen.group.visible = inK;
-      if (inK) { kitchen.pose(F, S); kitchen.steamU.uBright.value = fr.steam ?? 1; }
+      if (inK) { kitchen.pose(F, S); kitchen.steamU.uBright.value = fr.steam ?? 1; kitchen.steamU.uAmt.value = fr.steamAmt ?? 1; kitchen.vibU.uCalm.value = fr.teaCalm ?? 1; }
       kitchen.winLight.visible = !!fr.interior;
       clouds.mesh.visible = !!fr.clouds;
       if (fr.clouds) { clouds.U.uBase.value = typeof fr.clouds === 'number' ? fr.clouds : 1700; clouds.place(fr.cam.pos[0], fr.cam.pos[2], S); }
