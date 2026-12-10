@@ -2,8 +2,9 @@
 import { buildSurface } from './surface.js';
 import { buildBowling } from './bowling.js';
 import { buildDiner } from './diner.js';
+import { buildSpace } from './space.js';
 
-const BUILDERS = { surface: buildSurface, bowling: buildBowling, diner: buildDiner };
+const BUILDERS = { surface: buildSurface, bowling: buildBowling, diner: buildDiner, space: buildSpace };
 export async function buildSets(ctx) {
   const only = ctx.qs?.get('sets')?.split(',');
   const sets = {};

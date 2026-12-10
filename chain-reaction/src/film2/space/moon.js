@@ -47,9 +47,12 @@ export const MOON_GLSL = /* glsl */`
 
 export function moonMaterial({ unitR = RM } = {}) {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.97, metalness: 0 });
+  const U = { uBump: { value: 1 } };                   // relief strength (lower it for grazing views from low orbit)
+  mat.userData.U = U;
   mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
     sh.vertexShader = 'varying vec3 vObj;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;');
-    sh.fragmentShader = 'varying vec3 vObj;\n' + HASH_GLSL + MOON_GLSL + sh.fragmentShader
+    sh.fragmentShader = 'varying vec3 vObj;\nuniform float uBump;\n' + HASH_GLSL + MOON_GLSL + sh.fragmentShader
       .replace('#include <map_fragment>', /* glsl */`
         vec3 nM = normalize(vObj);
         float fpM = length(fwidth(vObj)) / length(vObj);
@@ -57,8 +60,20 @@ export function moonMaterial({ unitR = RM } = {}) {
         diffuseColor.rgb = sM.alb;
       `)
       .replace('#include <normal_fragment_maps>', /* glsl */`#include <normal_fragment_maps>
+        #ifdef MOON_OBJ_BUMP
         {
-          float Hh = sM.H * length(vObj) * 1.0;
+          // the relief's slope by finite differences on the sphere itself (steady at grazing angles, where screen
+          // derivatives fall apart); the step follows the pixel footprint
+          vec3 tA = normalize(cross(abs(nM.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), nM)), tB = cross(nM, tA);
+          float eB = max(fpM * 1.2, 1e-6);
+          float Ha = moonSurf(normalize(nM + tA * eB), fpM).H, Hb = moonSurf(normalize(nM + tB * eB), fpM).H;
+          vec3 slope = (tA * (Ha - sM.H) + tB * (Hb - sM.H)) / eB;
+          vec3 nObj = normalize(nM - slope * uBump);
+          normal = normalize((viewMatrix * vec4(nObj, 0.0)).xyz);
+        }
+        #else
+        {
+          float Hh = sM.H * length(vObj) * uBump;
           vec3 pos = -vViewPosition;
           vec3 dpx = dFdx(pos), dpy = dFdy(pos);
           float hx = dFdx(Hh), hy = dFdy(Hh);
@@ -67,9 +82,10 @@ export function moonMaterial({ unitR = RM } = {}) {
           vec3 grad = sign(det) * (hx * r1 + hy * r2);
           vec3 nn = normalize(abs(det) * normal - grad);
           if (abs(det) > 0.0 && nn == nn) normal = nn;
-        }`);
+        }
+        #endif`);
   };
-  mat.customProgramCacheKey = () => 'moon1';
+  mat.customProgramCacheKey = () => 'moon1' + (mat.defines && mat.defines.MOON_OBJ_BUMP ? 'o' : '');
   return mat;
 }
 

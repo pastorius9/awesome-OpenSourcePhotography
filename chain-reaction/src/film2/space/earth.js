@@ -34,7 +34,7 @@ export const HASH_GLSL = /* glsl */`
 `;
 
 export const EARTH_GLSL = /* glsl */`
-  uniform vec3 uNP, uToSun; uniform float uTime, uCloud; uniform vec3 uPath[24];
+  uniform vec3 uNP, uToSun; uniform float uTime, uCloud, uLights; uniform vec3 uPath[24];
   float segD(vec3 n, vec3 a, vec3 b){
     vec3 ab = b - a; float t = clamp(dot(n - a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
     return length(n - (a + ab * t));
@@ -68,7 +68,7 @@ export const EARTH_GLSL = /* glsl */`
     float c = base * 0.8 + det * 0.32 - 0.06 + band;
     return smoothstep(0.47, 0.72, c) * uCloud;
   }
-  struct Surf { vec3 alb; float rough; float H; float cloud; };
+  struct Surf { vec3 alb; float rough; float H; float cloud; float land; float temp; };
   Surf earthSurf(vec3 n, float fp){
     Surf s;
     float lat = asin(clamp(dot(n, uNP), -1.0, 1.0));
@@ -123,6 +123,8 @@ export const EARTH_GLSL = /* glsl */`
     s.alb = mix(sea, land, isLand);
     s.rough = mix(mix(0.10, 0.9, smoothstep(68.0, 76.0, latd)), 0.88, isLand);
     s.H = isLand * H;
+    s.land = isLand * smoothstep(0.08, 0.2, temp) * (1.0 - smoothstep(68.0, 74.0, latd));
+    s.temp = temp;
     // clouds and their shadows (cloud deck ~6 km up: shadow offset towards the sun)
     float cl = cloudF(n, fp, lat);
     vec3 st = uToSun - n * dot(uToSun, n);
@@ -141,6 +143,7 @@ export function buildEarth({ seg = 1024 } = {}) {
   const U = {
     uNP: { value: NPOLE.clone() }, uToSun: { value: TO_SUN.clone() }, uTime: { value: 0 }, uCloud: { value: 1 },
     uPath: { value: pathPoints(24) },
+    uLights: { value: 0 },                 // city lights on the night side (off unless a film asks for them)
   };
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0 });
   mat.onBeforeCompile = (sh) => {
@@ -159,6 +162,24 @@ export function buildEarth({ seg = 1024 } = {}) {
         diffuseColor.rgb = sE.alb * Tsun;
       `)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = sE.rough;')
+      .replace('#include <emissivemap_fragment>', /* glsl */`#include <emissivemap_fragment>
+        if (uLights > 0.0) {
+          // towns: clusters of warm points along the coasts and in the temperate and hot lands, only in the dark
+          float night = smoothstep(0.03, -0.10, muS);
+          float clus = smoothstep(0.50, 0.74, fbmL(nE * 13.0 + 7.0, 4.0)) * (0.6 + 0.8 * smoothstep(0.45, 0.85, fbmL(nE * 41.0 + 2.0, 3.0)));
+          vec3 qc = nE * ${(R / 24).toFixed(3)};
+          float pts = 0.0;
+          for (int k = 0; k < 2; k++) {
+            vec3 qq = qc * (k == 0 ? 1.0 : 2.3) + float(k) * 17.0;
+            vec3 ci = floor(qq), f = qq - ci;
+            float h = ih3(ivec3(ci) + ivec3(k * 101));
+            vec3 o = vec3(ih3(ivec3(ci) + ivec3(5)), ih3(ivec3(ci) + ivec3(9)), ih3(ivec3(ci) + ivec3(13))) * 0.6 + 0.2;
+            pts += smoothstep(0.55, 0.95, h) * exp(-dot(f - o, f - o) * 9.0) * (k == 0 ? 1.0 : 0.6);
+          }
+          float vis = 1.0 - smoothstep(30.0, 90.0, fpE * ${R.toFixed(1)});
+          float lt = sE.land * clus * mix(0.35, pts * 1.6 + 0.15, vis) * night * (1.0 - 0.85 * sE.cloud);
+          totalEmissiveRadiance += vec3(1.0, 0.70, 0.36) * lt * 0.09 * uLights;
+        }`)
       .replace('#include <normal_fragment_maps>', /* glsl */`#include <normal_fragment_maps>
         {
           float Hh = sE.H * 1.0 * (1.0 - sE.cloud);
