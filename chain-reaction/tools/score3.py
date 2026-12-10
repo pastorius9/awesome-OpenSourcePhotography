@@ -487,6 +487,11 @@ def render(cues):
     sc.put('drums', cym_swell(s.F1 - s.F0), s.F0, 0.7, 0.3)
     sc.put('drums', roll(snare, s.F1 - s.F0, 16, 0.3, 0.9), s.F0, 0.45, -0.05)
     arp16(sc, Sec(94.5, A['quiet'], 1), [G7], 1, 0.3, fc=3500)
+    # …and at the cut to the gnome everything stops at once, tails and all (6 ms, so it does not click): silence
+    i_q, nf = int(A['quiet'] * SR), int(0.006 * SR)
+    for b in sc.bus.values():
+        b[:, i_q:i_q + nf] *= np.linspace(1, 0, nf)
+        b[:, i_q + nf:] = 0
     # BONK — and the arc to the window: a harp sweeping up
     Fb = A['bonk']
     sc.put('timp', timp(43, 0.8, 1.8), Fb, 0.45, 0.0)
