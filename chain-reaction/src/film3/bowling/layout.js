@@ -41,15 +41,39 @@ export const PIN_H = 15 * IN;
 
 // ── the ball return (on the right of lane 7, between it and lane 8) and its chrome track ──
 export const RETURN = {
-  x: LANE.pitch / 2, hoodZ0: 3.48, hoodZ1: 4.32, hoodH: 0.72, exitY: 0.52,
+  x: LANE.pitch / 2, hoodZ0: 3.40, hoodZ1: 4.42, hoodW: 0.56, hoodH: 0.84, skirt: 0.12, mouthR: 0.14,
   // the track: two rails (centre line), from the hood to its bent, broken end above the approach of lane 7
   p0: [LANE.pitch / 2, 0.42, 3.42], p1: [0.30, 0.40, 1.75], p2: [0.30, 0.37, 0.42],
   railGap: 0.118,
 };
+// the hood: a unit upper hemisphere (sx, sy, sz) mapped to a long streamlined dome, lower at its nose (−z)
+export function hoodMap(sx, sy, sz) {
+  const R = RETURN, L = R.hoodZ1 - R.hoodZ0, Hd = R.hoodH - R.skirt;
+  const k = Math.pow(Math.abs(sx) ** 3 + Math.abs(sz) ** 3, 1 / 3) / (Math.hypot(sx, sz) || 1);
+  const q = 1 / Math.max(k, 0.6);
+  const taper = 0.8 + 0.2 * smooth(-1, 0.4, sz);
+  return [sx * q * R.hoodW / 2, R.skirt + sy * Hd * taper, (R.hoodZ0 + R.hoodZ1) / 2 + sz * q * L / 2];
+}
+// where the front meridian of the hood is at height y (its z and its outward normal in the y-z plane)
+export function hoodFront(y) {
+  let a = 0, b = Math.PI / 2;
+  for (let i = 0; i < 50; i++) { const m = (a + b) / 2; const p = hoodMap(0, Math.cos(m), -Math.sin(m)); if (p[1] > y) a = m; else b = m; }
+  const th = (a + b) / 2, p = hoodMap(0, Math.cos(th), -Math.sin(th)), e = 1e-4;
+  const p1 = hoodMap(0, Math.cos(th + e), -Math.sin(th + e));
+  const t = norm3(sub3(p1, p)), n = norm3([0, -t[2], t[1]]);
+  return { z: p[2], n: n[2] < 0 ? n : n.map(v => -v) };
+}
 // ball centre height above the rails' line when it rides between them
 export const RIDE = Math.sqrt(BALL_R * BALL_R - (RETURN.railGap / 2) ** 2);
+// the mouth: centred on the ball as it rides the rails' start
+RETURN.exitY = RETURN.p0[1] + RIDE;
+RETURN.mouth = hoodFront(RETURN.exitY);
+RETURN.mouthZ = RETURN.mouth.z;
 const bez = (a, b, c, t) => a.map((_, k) => (1 - t) * (1 - t) * a[k] + 2 * (1 - t) * t * b[k] + t * t * c[k]);
 const bezD = (a, b, c, t) => a.map((_, k) => 2 * (1 - t) * (b[k] - a[k]) + 2 * t * (c[k] - b[k]));
+// the broken end: over its last 7 % the rails bend up (a little ski jump) and twist
+export const CURL = { t0: 0.93, rise: 0.0185, twist: 0.006 };
+export const curlAt = (t) => { const c = Math.max(0, (t - CURL.t0) / (1 - CURL.t0)); return c * c; };
 export const trackAt = (t) => bez(RETURN.p0, RETURN.p1, RETURN.p2, t);
 export const trackTan = (t) => norm3(bezD(RETURN.p0, RETURN.p1, RETURN.p2, t));
 // arc length table of the track
@@ -59,7 +83,7 @@ function trackParam(sd) { const s = clamp(sd, 0, TRK.L); let i = 0; while (i < T
 
 // ── the ball's way, on the alley's own clock (s): peek out of the hood, CLUNK, WHOOSH along the track, off the bent
 // end, THUD on the lane, a hook into the pocket ──
-export const BALL_OPTS = { xP: 0.066, entry: 4.0, vTrack: 6.7 };
+export const BALL_OPTS = { xP: 0.066, entry: 4.0, vTrack: 6.7, seed: 115 };   // seed: the pins' placement jitter in the bake
 export function makeBallPath({ xP: xPocket = 0.066, entry = 4.0, vTrack: vT = 6.7 } = {}) {
   const R = BALL_R;
   const tPeek = 0.85;                 // emerging from the hood's mouth
@@ -67,7 +91,7 @@ export function makeBallPath({ xP: xPocket = 0.066, entry = 4.0, vTrack: vT = 6.
   const acc = 34, vTrack = vT;
   const tAcc = vTrack / acc, sAcc = 0.5 * acc * tAcc * tAcc;
   const tTrack = tAcc + (TRACK_L - sAcc) / vTrack;
-  const pEnd = add3(trackAt(1), [0, RIDE, 0]);
+  const pEnd = add3(trackAt(1), [0, RIDE + CURL.rise, 0]);
   const tanEnd = trackTan(1);
   // the bent end throws it up a little
   const v0 = [tanEnd[0] * vTrack, 1.15, tanEnd[2] * vTrack];
@@ -92,11 +116,11 @@ export function makeBallPath({ xP: xPocket = 0.066, entry = 4.0, vTrack: vT = 6.
   const t1 = tPeek, t2 = tClunk, t3 = t2 + tTrack, t4 = t3 + tFly, t5 = t4 + tHop, t6 = t5 + tRoll;
   const T = { peek: 0, clunk: t2, trackEnd: t3, land: t4, hopEnd: t5, bake: t6 };
   function at(S) {
-    if (S < t1) { const u = smooth(0, t1, S); return [RETURN.x, lerp(RETURN.exitY - 0.03, RETURN.exitY + 0.01, u), lerp(RETURN.hoodZ0 + 0.30, RETURN.hoodZ0 - 0.02, u)]; }
-    if (S < t2) { const u = (S - t1) / (t2 - t1); const p = add3(trackAt(0), [0, RIDE, 0]); const q = [RETURN.x, RETURN.exitY + 0.01, RETURN.hoodZ0 - 0.02];
-      // rolls out of the mouth down onto the rails, settles with a little rock
-      const w = smooth(0, 0.6, u); return [lerp(q[0], p[0], w), lerp(q[1], p[1], w) + 0.004 * Math.sin(u * 18) * (1 - u), lerp(q[2], p[2], w)]; }
-    if (S < t3) { const t = S - t2; const sd = t < tAcc ? 0.5 * acc * t * t : sAcc + (t - tAcc) * vTrack; return add3(trackAt(trackParam(sd)), [0, RIDE, 0]); }
+    // out of the dark of the tunnel, along the rails' straight start, to rest just outside the mouth; a little rock
+    const pRest = add3(trackAt(0), [0, RIDE, 0]);
+    if (S < t1) { const w = clamp((S - 0.3) / (t1 - 0.3)), u = 1 - Math.pow(1 - w, 2.2); return [RETURN.x, pRest[1], lerp(RETURN.mouthZ + 0.30, pRest[2], u)]; }
+    if (S < t2) { const v = S - t1; return [pRest[0], pRest[1], pRest[2] + 0.006 * Math.sin(v * 26) * Math.exp(-v * 9)]; }
+    if (S < t3) { const t = S - t2; const sd = t < tAcc ? 0.5 * acc * t * t : sAcc + (t - tAcc) * vTrack; const tp = trackParam(sd); return add3(trackAt(tp), [0, RIDE + CURL.rise * curlAt(tp), 0]); }
     if (S < t4) { const t = S - t3; return [pEnd[0] + v0[0] * t, pEnd[1] + v0[1] * t - 0.5 * G * t * t, pEnd[2] + v0[2] * t]; }
     if (S < t5) { const t = S - t4; return [pLand[0] + v0[0] * 0.94 * t, R + vyUp * t - 0.5 * G * t * t, pLand[2] + v0[2] * 0.94 * t]; }
     const t = Math.min(S, t6) - t5;
@@ -113,10 +137,14 @@ export const BALLPATH = makeBallPath(BALL_OPTS);
 
 // ── the alley's clock: the strike in slow motion ──
 export const B_START = 20.6;                // screen time of the cut into the alley
+export const STRIKE_F = 28.92;              // the scoring screen lights up: STRIKE!
+export const B_END = 29.75;                 // the cut out of the alley
 const SLOWB = [
-  // [S0 (alley seconds), S1, speed, ramp (alley seconds)]
-  [BALLPATH.T.bake + 0.10, BALLPATH.T.bake + 0.60, 0.16, 0.08],
+  // [S0 (alley seconds), S1, speed, ramp (alley seconds)]: the strike, then the 7-pin teetering in the corner
+  [BALLPATH.T.bake + 0.12, BALLPATH.T.bake + 0.46, 0.2, 0.10],
+  [BALLPATH.T.bake + 0.46, BALLPATH.T.bake + 1.04, 0.33, 0.10],
 ];
+export const speedAt = (S) => speedB(S);
 function speedB(S) { let v = 1; for (const [a, b, s, r] of SLOWB) { const w = smooth(a - r, a, S) * (1 - smooth(b, b + r * 2, S)); v = Math.min(v, lerp(1, s, w)); } return v; }
 // screen seconds elapsed for alley time S, integrated; then inverted
 const TB = (() => { const dt = 1 / 960, n = 12 * 960; const a = new Float64Array(n + 1); for (let i = 1; i <= n; i++) a[i] = a[i - 1] + dt / speedB((i - 0.5) * dt); return { a, dt, n }; })();

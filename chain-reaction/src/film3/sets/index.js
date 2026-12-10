@@ -1,8 +1,11 @@
-// The third film's sets, each a scene in its own units.
+// The third film's sets, each a scene in its own units. ?sets=a,b builds only those (look development).
 import { buildSurface } from './surface.js';
+import { buildBowling } from './bowling.js';
 
+const BUILDERS = { surface: buildSurface, bowling: buildBowling };
 export async function buildSets(ctx) {
+  const only = ctx.qs?.get('sets')?.split(',');
   const sets = {};
-  sets.surface = await buildSurface(ctx);
+  for (const [k, f] of Object.entries(BUILDERS)) if (!only || only.includes(k)) sets[k] = await f(ctx);
   return sets;
 }

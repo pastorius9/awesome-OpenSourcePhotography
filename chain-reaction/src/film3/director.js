@@ -7,8 +7,9 @@ import * as TL from './timeline.js';
 import * as L from '../film2/layout.js';
 import { dist, lerp, lerp3, ease, easeIO, easeOut, smooth, follow, add3, sub3, norm3, shake, drift } from './util.js';
 import { SHOTS_A } from './shots/home.js';
+import { SHOTS_B } from './shots/bowling.js';
 
-const SHOTS = [...SHOTS_A];
+const SHOTS = [...SHOTS_A, ...SHOTS_B];
 
 export function makeDirector(sets) {
   const shots = SHOTS.filter(s => sets[s.set]);
