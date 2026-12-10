@@ -193,6 +193,7 @@ export async function buildSurface(ctx) {
       trees.group.visible = fr.trees !== false;
       if (fr.treesC) trees.place(fr.treesC[0], fr.treesC[1], fr.treesR ?? 1400);
       garden.group.visible = fr.garden !== false;
+      for (const b of garden.group.userData.birches || []) b.visible = fr.birch !== false;
       if (garden.group.visible) {
         garden.pose(F, S, 0, [1e9, 1e9, 1e9, 1e9, 1e9, 1e9, 1e9, 1e9, 1e9, 1e9]);
         // the bonk: the gnome rocks back on its heel and forward again
@@ -262,9 +263,9 @@ export async function buildSurface(ctx) {
           out.push({ p: L.kitchenToWorld(s.x, s.yPivot + Math.sin(tilt) * s.bowlL, s.zPivot - Math.cos(tilt) * s.bowlL) });
         }
         const ce = TL.cubeEnd(F); out.push({ p: L.kitchenToWorld(ce.pos[0], ce.pos[1], ce.pos[2]) });
-        const g = TL.golfState(F); if (g.visible) out.push({ p: g.pos });
       }
       if (pad) for (const p of pad.probes(fr)) out.push(p);
+      { const g = TL.golfState(F); if (g.visible) out.push({ p: g.pos }); }   // last: it appears mid-shot
       return out;
     },
     shadowInfo() { return sun.shadow.map ? { tex: sun.shadow.map.depthTexture, matrix: sun.shadow.matrix, sunDir: L.SUN_DIR, win: curLcc ? lcc.win : undefined } : null; },
@@ -274,15 +275,19 @@ export async function buildSurface(ctx) {
 
 // ── the golf ball's re-entry: a brown-black singe over one side, and an orange glow while it is fast ──
 function scorchGolf(mat) {
-  const U = { uHeat: { value: 0 } };
+  // the singe faces up and towards +x when the ball comes to rest (where the sugar shot and the close-up see it)
+  const qRest = TL.golfState(TL.GOLF.EF.rest + 3).quat.clone().invert();
+  const U = { uHeat: { value: 0 }, uScorch: { value: new THREE.Vector3(0.75, 0.55, -0.2).normalize().applyQuaternion(qRest) } };
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = 'varying vec3 vGP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvGP = normalize(position);');
-    sh.fragmentShader = 'varying vec3 vGP; uniform float uHeat;\n' + NOISE_GLSL + sh.fragmentShader
+    sh.fragmentShader = 'varying vec3 vGP; uniform float uHeat; uniform vec3 uScorch;\n' + NOISE_GLSL + sh.fragmentShader
       .replace('#include <map_fragment>', /* glsl */`#include <map_fragment>
         float scN = fbm3(vGP * 3.1 + vec3(2.3, 0.7, 5.1), 4);
-        float sc = smoothstep(-0.15, 0.85, dot(vGP, normalize(vec3(-0.4, 0.75, 0.5))) + 0.7 * (scN - 0.5));
-        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.36, 0.29, 0.22), sc * 0.85);`)
+        float scD = dot(vGP, uScorch);
+        float sc = smoothstep(-0.3, 0.7, scD + 0.7 * (scN - 0.5));
+        float soot = smoothstep(0.3, 0.95, scD + 0.5 * (scN - 0.5));
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.44, 0.33, 0.22), sc * 0.85) * mix(1.0, 0.4, soot);`)
       .replace('#include <emissivemap_fragment>', /* glsl */`#include <emissivemap_fragment>
         totalEmissiveRadiance += vec3(1.0, 0.34, 0.08) * uHeat * 9.0 * (0.55 + 0.45 * fbm3(vGP * 5.0, 3));`);
   };
@@ -311,8 +316,8 @@ function golfWisp() {
         float body = exp(-x * x / (width * width) * 3.0);
         float n = fbm2(vec2(x * 3.0, p.y * 5.0 - t * 2.4) + vSeed * 11.0, 5);
         float wisps = smoothstep(0.42, 0.88, n + 0.25 * (1.0 - p.y)) * (0.6 + 0.4 * fbm2(vec2(x * 7.0, p.y * 9.0 - t * 3.0), 3));
-        float a = body * wisps * smoothstep(0.0, 0.05, p.y) * (1.0 - smoothstep(0.35, 1.0, p.y)) * 0.32 * uAmt;
-        gl_FragColor = vec4(vec3(0.80, 0.80, 0.82) * a, a);
+        float a = body * wisps * smoothstep(0.0, 0.05, p.y) * (1.0 - smoothstep(0.35, 1.0, p.y)) * 0.5 * uAmt;
+        gl_FragColor = vec4(vec3(1.0, 0.98, 0.95) * a, a);
       }`,
   });
   mat.blending = THREE.CustomBlending; mat.blendSrc = THREE.OneFactor; mat.blendDst = THREE.OneMinusSrcAlphaFactor;
@@ -338,9 +343,9 @@ const smoothstepJS = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / 
 
 // ── the Moon by day: a far disc in the sky, added to the blue (no depth: the fog leaves it alone), half lit from
 // the sun's side, with dusky maria; the house, the window frame and the hills cover it ──
-export const MOON_DIR = (() => { const az = -14 * Math.PI / 180, el = 12.5 * Math.PI / 180; return new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)); })();
+export const MOON_DIR = new THREE.Vector3(...TL.moonDir());
 function skyMoon() {
-  const D = 30000, ang = 1.0 * Math.PI / 180;           // a little larger than life (0.5°): it is the film's star
+  const D = 30000, ang = TL.MOON_SKY.size * Math.PI / 180;   // three times life size (0.5°): it is the film's star
   const m = MOON_DIR.clone();
   const R = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), m).normalize().negate();
   const Up = new THREE.Vector3().crossVectors(m, R).negate().normalize();
@@ -361,7 +366,7 @@ function skyMoon() {
         float alb = mix(1.0, 0.62, smoothstep(0.48, 0.62, ma)) * (0.9 + 0.2 * fbm3(n * 9.0, 3));
         float limb = 0.75 + 0.25 * z;
         float edge = smoothstep(1.0, 0.94, r2);
-        gl_FragColor = vec4(vec3(0.92, 0.94, 1.0) * alb * limb * lit * edge * 0.42 * uI, 1.0);
+        gl_FragColor = vec4(vec3(0.92, 0.94, 1.0) * alb * limb * lit * edge * 2.9 * uI, 1.0);
       }`,
   });
   const geo = new THREE.PlaneGeometry(2, 2);

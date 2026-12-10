@@ -351,6 +351,7 @@ export function buildGarden() {
   const apple = buildTree({ kind: 'apple', seed: 5, height: 5.2 }); apple.position.set(...[GARDEN.tree[0], 0, GARDEN.tree[1]]); g.add(apple);
   const birch = buildTree({ kind: 'birch', seed: 8, height: 9.0 }); birch.position.set(GARDEN.birch[0], 0, GARDEN.birch[1]); g.add(birch);
   const birch2 = buildTree({ kind: 'birch', seed: 13, height: 8.0 }); birch2.position.set(GARDEN.birch[0] + 1.6, 0, GARDEN.birch[1] + 1.1); birch2.rotation.y = 2; g.add(birch2);
+  g.userData.birches = [birch, birch2];
   // bench under the apple tree, the gnome by the path
   const bench = new THREE.Group(); bench.position.set(-5.0, 0, 6.4); bench.rotation.y = 0.9; g.add(bench);
   const bw = new THREE.MeshStandardMaterial({ color: lin(0.45, 0.30, 0.18), roughness: 0.8 });

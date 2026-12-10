@@ -171,6 +171,10 @@ export function gnomeRock(F) {
   return a;
 }
 
+// ── the Moon in the morning sky (degrees; azimuth from +z, the garden side, towards +x): seen through the window ──
+export const MOON_SKY = { az: -14, el: 12.5, size: 1.5 };
+export const moonDir = () => { const a = MOON_SKY.az * Math.PI / 180, e = MOON_SKY.el * Math.PI / 180; return [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)]; };
+
 // ── the alarm clock: seconds after 7:00:00 (it rings at F = 5.0); it reads 7:02 when it rings again ──
 export const RING2 = 108.6;
 export function clockSeconds(F) {
@@ -294,8 +298,10 @@ export function golfState(F, out = { pos: [0, 0, 0], quat: new THREE.Quaternion(
     ang = t2 * 30 + GOLF.a2.T * 22 + Math.hypot(...sub3(q.g.at(q.u), GOLF.land)) / GOLF.r;
   }
   out.quat.setFromAxisAngle(_ax, ang);
-  // how hot it still is from the way down (the shell glows faintly while it is fast)
-  out.heat = q.i === 0 ? smooth(60, 240, GOLF.speedAt(GOLF.T0 - t)) : 0;
+  // how hot it still is from the way down: white-hot while it is fast, then an ember that cools over the hat, the
+  // garden and the window (a glowing point is what the eye can follow against the white house)
+  const ember = 0.22 * (q.i === 0 ? 1 : Math.exp(-(t - GOLF.path.t0[1]) / 0.45));
+  out.heat = q.i === 0 ? Math.max(ember, smooth(60, 240, GOLF.speedAt(GOLF.T0 - t))) : ember;
   return out;
 }
 // the golf ball's trail for the meteor ribbon (film 2's): a hot wake high up, a thin white smoke line lower down that

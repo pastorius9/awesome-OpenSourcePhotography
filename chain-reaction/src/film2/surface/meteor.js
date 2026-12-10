@@ -26,7 +26,7 @@ export function buildMeteor({ W, H, sunTo = [0.47, 0.47, 0.75] }) {
   geo.setAttribute('aSide', new THREE.BufferAttribute(side, 1));
   geo.setIndex(idx);
   const sun = new THREE.Vector3(...sunTo).normalize();
-  const U = { uHot: { value: 1 }, uSmoke: { value: 1 }, uSun: { value: sun }, uTime: { value: 0 } };
+  const U = { uHot: { value: 1 }, uSmoke: { value: 1 }, uSun: { value: sun }, uTime: { value: 0 }, uDecay: { value: 0 } };
   const mat = new THREE.ShaderMaterial({
     uniforms: U, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     vertexShader: /* glsl */`attribute float aAge, aSide, aEmit; attribute vec3 aSdir;
@@ -35,7 +35,7 @@ export function buildMeteor({ W, H, sunTo = [0.47, 0.47, 0.75] }) {
         vec4 wp = modelMatrix * vec4(position, 1.0); vView = normalize(cameraPosition - wp.xyz);
         gl_Position = projectionMatrix * viewMatrix * wp; }`,
     fragmentShader: NOISE_GLSL + /* glsl */`
-      uniform float uHot, uSmoke, uTime; uniform vec3 uSun;
+      uniform float uHot, uSmoke, uTime, uDecay; uniform vec3 uSun;
       varying float vAge, vSide, vEmit; varying vec3 vSdir, vView;
       void main(){
         float r = abs(vSide);
@@ -48,7 +48,7 @@ export function buildMeteor({ W, H, sunTo = [0.47, 0.47, 0.75] }) {
         float edge = smoothstep(1.0, 0.3 + 0.45 * n, r);
         float grow = smoothstep(0.04, 0.45, vAge);
         float dens = uSmoke * edge * grow * (0.3 + 1.45 * n * n2) * 0.62 / (1.0 + vAge * 0.25);
-        dens = clamp(dens, 0.0, 0.85);
+        dens = clamp(dens * exp(-vAge * uDecay), 0.0, 0.85);
         vec3 lit = vec3(1.0, 0.93, 0.84) * 1.15, shade = vec3(0.50, 0.58, 0.72) * 0.85;
         vec3 smokeCol = mix(shade, lit, smoothstep(-0.35, 0.6, lam)) * (0.8 + 0.35 * n);
         // incandescent wake: white → gold → orange → dull red as it cools (age in seconds); beaded
@@ -150,7 +150,7 @@ export function buildMeteor({ W, H, sunTo = [0.47, 0.47, 0.75] }) {
     }
     geo.attributes.position.needsUpdate = true; geo.attributes.aAge.needsUpdate = true;
     geo.attributes.aEmit.needsUpdate = true; geo.attributes.aSdir.needsUpdate = true;
-    U.uHot.value = m.hot; U.uSmoke.value = m.smoke; U.uTime.value = S;
+    U.uHot.value = m.hot; U.uSmoke.value = m.smoke; U.uTime.value = S; U.uDecay.value = m.decay ?? 0;
     const h = m.at(t1); head.position.set(h[0], h[1], h[2]); HU.uI.value = m.head;
     head.visible = m.head > 0.001;
     // sparks: shed steadily along the burn, plus a burst at the flare

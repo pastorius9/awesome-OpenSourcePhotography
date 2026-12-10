@@ -12,8 +12,9 @@ import { SHOTS_D } from './shots/diner.js';
 import { SHOTS_C } from './shots/control.js';
 import { SHOTS_L } from './shots/launch.js';
 import { SHOTS_S } from './shots/space.js';
+import { SHOTS_E } from './shots/ending.js';
 
-const SHOTS = [...SHOTS_A, ...SHOTS_B, ...SHOTS_D, ...SHOTS_C, ...SHOTS_L, ...SHOTS_S];
+const SHOTS = [...SHOTS_A, ...SHOTS_B, ...SHOTS_D, ...SHOTS_C, ...SHOTS_L, ...SHOTS_S, ...SHOTS_E];
 
 export function makeDirector(sets) {
   const shots = SHOTS.filter(s => sets[s.set]);
