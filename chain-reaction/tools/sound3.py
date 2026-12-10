@@ -359,7 +359,11 @@ def diner(e):
 def lcc(e):
     k = e['kind']; a = e.get('a', 1.0)
     if k in ('tube_pop', 'tube_arrive'):
-        # the tube's station on the console spits the gumball out: a puff of air and a plastic knock
+        # the capsule coming down the pipe to the console (a hollow rush, nearer and nearer)…
+        dur = 1.3; n = int(dur * SR); t = np.arange(n) / SR
+        rush = X.sweep_bp(n, 220, 1100, 1.4, 1.5) * (t / dur) ** 2.2 + bp(noise(n), 260, 6) * (t / dur) ** 1.5 * 0.5
+        ev_put(dict(e, F=e['F'] - dur), rush * edge_env(n, 0.3, 0.01) * 0.6, 0.5, slow=False)
+        # …and the station spits the gumball out: a puff of air and a plastic knock
         ev_put(e, hp(X.burst(0.25, 0.05, 300, 5000), 400) * 0.6 + X.plastic(900, 0.8) + X.thud(170, 0.3, 0.5), 0.75)
     elif k == 'flap_clack':
         ev_put(e, X.steel(1900, 0.35, 0.4 * a + 0.1) + X.plastic(1400, 0.4 * a), 0.5)
@@ -847,14 +851,15 @@ def ride(pts):
 AUTO = {
     'kitchen': [(0, 14), (4.95, 14), (5.05, -2), (120, -2)],    # the quiet morning, close up; then the alarm
     'garden': [(0, 0), (120, 0)],
-    'bowling': [(0, -5), (120, -5)],
+    'bowling': [(0, -6), (120, -6)],
     'diner': [(0, -1), (120, -1)],
     'lcc': [(0, 0), (120, 0)],
-    'pad': [(0, 0), (53.2, 0), (54.6, -5), (120, -5)],          # the roar gives way to the fanfare
+    'pad': [(0, -3), (53.2, -3), (54.6, -6), (120, -6)],        # the roar gives way to the fanfare
     'orbit': [(0, 2), (120, 2)],
     'descent': [(0, 2), (120, 2)],
     'moon': [(0, 5), (120, 5)],
-    'mus': [(0, 2), (120, 2)],
+    'mus': [(0, 2), (20.4, 2), (20.8, 1), (38.7, 1), (39.1, 2), (75.0, 2), (76.5, -1), (94.3, -1), (94.5, 2), (120, 2)],
+    # (a little under the bowling alley and the diner, and under the Moon's dream, so the launch stands out)
 }
 for k in stems:
     stems[k] = stems[k] * ride(AUTO.get(k, [(0, 0), (120, 0)]))
@@ -909,7 +914,10 @@ for i in range(0, len(g), 64):
     gs[i:i + 64] = min(cur, gm) if gm < cur else cur
 mix_ *= gs
 mix_ = np.clip(mix_, -ceil, ceil)
-print('limiter: max reduction %.1f dB, %.1f%% of samples reduced' % (-20 * np.log10(gs.min()), 100 * np.mean(gs < 0.999)))
+print('limiter: max reduction %.1f dB (at %.2f s), %.1f%% of samples reduced' % (-20 * np.log10(gs.min()), np.argmin(gs) / SR,
+                                                                               100 * np.mean(gs < 0.999)))
+red = -20 * np.log10(gs)
+print('  most limited seconds:', sorted(((round(float(red[i * SR:(i + 1) * SR].max()), 1), i) for i in range(int(DUR))), reverse=True)[:8])
 print('final loudness %.1f LUFS, peak %.2f dBFS' % (loudness(mix_), 20 * np.log10(np.abs(mix_).max())))
 os.makedirs(os.path.dirname(OUT) or '.', exist_ok=True)
 with wave.open(OUT, 'wb') as w:
