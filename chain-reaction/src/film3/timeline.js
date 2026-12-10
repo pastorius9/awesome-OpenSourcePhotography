@@ -203,7 +203,8 @@ export const SOUND_DELAY = 3.5;
 export function rumble(F) {
   const t = F - LIFTOFF - SOUND_DELAY;
   if (t < 0) return 0;
-  return smooth(0, 0.9, t) * (1 - 0.65 * smooth(4.0, 12.0, t)) * (0.85 + 0.15 * Math.sin(t * 7.3) * Math.sin(t * 2.9));
+  // (the rocket climbs away: the roar thins out and is gone long before the golf ball comes home)
+  return smooth(0, 0.9, t) * (1 - 0.65 * smooth(4.0, 12.0, t)) * (1 - smooth(14.0, 30.0, t)) * (0.85 + 0.15 * Math.sin(t * 7.3) * Math.sin(t * 2.9));
 }
 
 // ── the waiting sugar cube: in the bowl of a small teaspoon that rests across the saucer's rim ──

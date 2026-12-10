@@ -4,3 +4,4 @@ out/
 *.png
 *.mp4
 *.wav
+__pycache__/

@@ -216,7 +216,8 @@ def babble(dur, voices=8, a=1.0):
         on = lp(on, 4)
         v = (bp(noise(n), f1, 4) + bp(noise(n), f2, 6) * 0.5) * syl * on
         y += v
-    return lp(y, 3500) * a / np.sqrt(voices)
+    y = lp(y, 3500)
+    return y / (np.sqrt(np.mean(y ** 2)) + 1e-12) * 0.1 * a       # rms 0.1 at a = 1
 
 
 def hall_tone(dur, f=45, a=1.0):
