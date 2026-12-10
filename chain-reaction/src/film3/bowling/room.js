@@ -231,7 +231,7 @@ function muralTex() {
 }
 
 // ── neon signs, drawn as glowing tubes in a canvas (mostly seen out of focus) ──
-function neonTex(w, h, draw) {
+export function neonTex(w, h, draw) {
   return canvasTex(w, h, (g) => {
     g.clearRect(0, 0, w, h);
     g.lineCap = 'round'; g.lineJoin = 'round';
@@ -247,7 +247,7 @@ function neonTex(w, h, draw) {
     draw(g, tube, text);
   });
 }
-function neonSign(tex, wm, hm, gain = 3.0) {
+export function neonSign(tex, wm, hm, gain = 3.0) {
   const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false });
   m.color.setScalar(gain);
   m.blending = THREE.AdditiveBlending;
