@@ -378,7 +378,7 @@ def launch_roar():
     thr = np.clip(t / rise, 0, 1) ** 1.5
     src = X.engine(dur, 1.0, 1.2) * thr
     # the ignition itself: a deep WHUMP as the engines light
-    src[:int(2.0 * SR)] += X.thud(38, 3.0, 2.5)[:int(2.0 * SR)]
+    wh = X.thud(38, 3.0, 2.5); m = min(len(wh), n); src[:m] += wh[:m]
     if lift:                                     # the clamps let go
         i = int((lift['F'] - F0) * SR)
         b = X.thud(45, 2.0, 2.0); src[i:i + len(b)] += b[:n - i]

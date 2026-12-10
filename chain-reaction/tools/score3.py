@@ -400,6 +400,16 @@ def celesta_arp(sc, sec, prog, bars, g, beat0=0, octave=12, every=0.5):
                 sc.put('cel', celesta(m, 2.0, 0.55), sec.F(beat0 + bar * 4 + ob + s * every), g, 0.3 * np.sin(s))
 
 
+def upto(x, F, Fcut, fade=0.05):
+    """a note that starts at F, stopped at Fcut (a short fade): something cut it off"""
+    n = int((Fcut - F) * SR)
+    if n >= len(x):
+        return x
+    x = x[:n + int(fade * SR)].copy()
+    x[n:] *= np.linspace(1, 0, len(x) - n)
+    return x
+
+
 def render(cues):
     """cues: {'F': {name: film time}} for the anchors (see sound3.py); returns (2, n) at SR and the section table"""
     A = cues
@@ -508,11 +518,21 @@ def render(cues):
     for k, m in enumerate([72, 76, 79, 84, 88, 91]):
         sc.put('cel', celesta(m, 4.0, 0.6), Fp + 0.06 * k, 0.4, -0.4 + 0.16 * k)
     sc.put('ther', theremin([(Fp + 0.05, 2.6, 72)], Fp + 0.05, Fp + 3.2) * np.linspace(1, 0, int((3.15) * SR) + 1)[:int(3.15 * SR)], Fp + 0.05, 0.28, 0.1)
-    # ── the coda: the celesta alone, as at the start, over a fading string chord; the alarm cuts it off ──
-    S['coda'] = s = Sec(A['plop'] + 3.0, A['ring2'], 3)
-    for (b, d, m) in THEME_A[:9]:
-        sc.put('cel', celesta(m, 2.5, 0.5), s.F(b), 0.5, 0.1)
-    pad_chords(sc, s, [C, Am, F_], 3, 0.16, inst='str', att=1.5)
+    # ── the coda: the celesta alone, as at the start and at its tempo, over a soft string chord — until the alarm
+    #    rings again and cuts the tune off in the middle of its phrase ──
+    F0c, cut = A['plop'] + 3.0, A['ring2']
+    S['coda'] = s = Sec(F0c, F0c + 12 * S['kitchen'].spb, 3)
+    for (b, d, m) in THEME_A:
+        if s.F(b) > cut - 0.15:
+            break
+        sc.put('cel', upto(celesta(m, 2.5, 0.5), s.F(b), cut), s.F(b), 0.5, 0.1)
+    for bar, c in enumerate([C, Am, F_]):
+        Fb = s.F(bar * 4)
+        if Fb > cut - 0.3:
+            break
+        for k, m in enumerate(CH[c][:3]):
+            sc.put('str', upto(strings(m, 4 * s.spb, 0.8, att=1.5, rel=1.0), Fb, cut), Fb, 0.16, (-0.4, 0.0, 0.4)[k])
+        sc.put('str', upto(strings(ROOT[c], 4 * s.spb, 0.6, att=1.5, rel=1.0), Fb, cut), Fb, 0.16 * 0.8, 0.0)
     # ── the Moon over the valley: the theremin, softly, the first bar of the tune; the strings on C ──
     Fm = A['moon_shot']
     s = Sec(Fm + 0.4, Fm + 0.4 + 4 * 0.9, 1)

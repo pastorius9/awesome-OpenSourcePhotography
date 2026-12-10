@@ -346,3 +346,31 @@ def felt(a=1.0, f=55):
     """on the Moon there is no air: an impact is felt through the ground (and the suit), low and soft"""
     t = tt(0.7)
     return mix((0, np.sin(2 * np.pi * f * t) * np.exp(-t / 0.09)), (0, lp(burst(0.35, 0.04, 30, 400), 300) * 0.5)) * a
+
+
+# ── sounds add by overlaying ──
+class Snd(np.ndarray):
+    """A mono sound. Adding two sounds of different lengths plays both from the same start (the shorter one is padded
+    with silence) instead of failing to broadcast: `thud + steel` is a thud with a ring in it."""
+    def __add__(self, o):
+        if isinstance(o, np.ndarray) and self.ndim == o.ndim == 1 and len(self) != len(o) and min(len(self), len(o)) > 1:
+            out = np.zeros(max(len(self), len(o)))
+            out[:len(self)] += np.asarray(self); out[:len(o)] += np.asarray(o)
+            return out.view(Snd)
+        return np.ndarray.__add__(self, o)
+    __radd__ = __add__
+
+
+def _as_snd(f):
+    def g(*a, **k):
+        y = f(*a, **k)
+        return y.view(Snd) if isinstance(y, np.ndarray) and y.ndim == 1 else y
+    g.__name__, g.__doc__ = f.__name__, f.__doc__
+    return g
+
+
+for _k in ['lp', 'hp', 'bp', 'noise', 'modal', 'burst', 'mix', 'slowed', 'sweep_bp', 'tone', 'wood', 'porcelain', 'steel',
+           'ceramic_bonk', 'rubber', 'plastic', 'glass', 'thud', 'golf_click', 'whoosh', 'roll', 'slide', 'rattle', 'sizzle',
+           'fridge_hum', 'babble', 'hall_tone', 'fans', 'beep', 'quindar', 'squelch', 'chirp_bird', 'wind', 'engine',
+           'sonic_boom', 'vent_hiss', 'pneumatic', 'whistle_fall', 'bubble', 'bell_ring', 'tick', 'felt']:
+    globals()[_k] = _as_snd(globals()[_k])
