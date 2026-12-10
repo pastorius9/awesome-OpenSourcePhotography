@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import * as L from '../film2/layout.js';
 import { ToppleLine, slabQuat } from '../film2/topple.js';
-import { clamp, smooth, lerp, arc, roll, chain, invert, add3, sub3, norm3, len3, dot3 } from './util.js';
+import { clamp, smooth, lerp, arc, arcT, roll, chain, invert, add3, sub3, norm3, len3, dot3 } from './util.js';
 import { hatSamples } from './surface/gnome.js';
 
 export const FPS = 24, DURATION = 120;
@@ -23,7 +23,8 @@ const SLOW = [
   [6.2, 12.0, 0.35, 0.5],    // the table chain (miniature: high-speed camera)
   [12.0, 15.55, 0.10, 0.4],  // the red ball's flight across the kitchen and out of the window
   [15.55, 20.6, 0.5, 0.35],  // the garden: bounce, the gnome, the putting green
-  [97.0, 103.6, 0.13, 0.5],  // the golf ball comes home: the teaspoon, the sugar cube, plop
+  [96.0, 96.4, 0.1, 0.12],   // the golf ball comes home: BONK on the gnome's hat…
+  [97.3, 103.6, 0.13, 0.35], // …in through the window: the teaspoon, the sugar cube, plop
 ];
 function speed(F) {
   let v = 1;
@@ -160,9 +161,14 @@ export function ballState(F, out = { pos: [0, 0, 0], quat: new THREE.Quaternion(
 
 // ── the gnome: the bonk sets it rocking on its base (a damped rocking about the back edge, then the front) ──
 export function gnomeRock(F) {
-  const t = worldTime(F) - BALL.E.bonk;
-  if (t < 0) return 0;
-  return 0.16 * Math.exp(-t * 2.2) * Math.sin(t * 13.0) * (1 - Math.exp(-t * 60));
+  const S = worldTime(F);
+  let a = 0;
+  const t = S - BALL.E.bonk;
+  if (t > 0) a += 0.16 * Math.exp(-t * 2.2) * Math.sin(t * 13.0) * (1 - Math.exp(-t * 60));
+  // …and again at the very end, when the golf ball comes down on it out of the sky
+  const t2 = S - GOLF.E.bonk;
+  if (t2 > 0) a += 0.2 * Math.exp(-t2 * 2.0) * Math.sin(t2 * 13.0) * (1 - Math.exp(-t2 * 60));
+  return a;
 }
 
 // ── the alarm clock: seconds after 7:00:00 (it rings at F = 5.0); it reads 7:02 when it rings again ──
@@ -215,25 +221,45 @@ export const TSP = (() => {
   const tilt1 = -Math.atan2(rimY + 0.25 - 0.62, handleL * 0.95);    // handle end down in the saucer's well
   return { bowlL, handleL, u, n, pivot, tilt0, tilt1, phi, yaw: Math.atan2(u[0], u[2]) };
 })();
-// the golf ball's way in: through the window, onto the teaspoon's handle end, off across the table
+// the golf ball's way home (world metres): down out of the morning sky over the roof — glowing while it is fast,
+// smoking as it slows — BONK on the gnome's hat (the red ball's bounce of the first act, the other way round), up in
+// an arc through the open window, down onto the teaspoon's handle end, then off across the table to the sugar bowl
 export const GOLF = (() => {
   const r = GOLF_R;
   const tip = handleEnd(TSP.tilt0);
   const hitPos = W(tip[0], tip[1] + r * 100 + 0.2, tip[2]);
-  const entry = [0.17, 1.86, 0.12];        // just outside the window, high
-  const F_in = 97.55;
-  const S_in = worldTime(F_in);
-  const T1 = 0.105;                       // fast: it comes down at ~8 m/s
-  const a1 = { T: T1, at(t) { const u = t / T1; return [lerp(entry[0], hitPos[0], u), lerp(entry[1], hitPos[1], u) + 0.02 * Math.sin(Math.PI * u), lerp(entry[2], hitPos[2], u)]; }, vel() { return sub3(hitPos, entry).map(x => x / T1); } };
+  const S_hit = worldTime(98.358);                  // the ending (flick, cube, plop) is timed from this moment
+  const T_r = 0.85;                                 // the ricochet: hat → window → handle
+  const S_bonk = S_hit - T_r;
+  const az = 172 * D2R, el = 60 * D2R;              // where it comes from: steeply, over the ridge, from behind the house
+  const src = [Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)];
+  const V_END = 28, V_HI = 330, KD = 0.5, T_SLOW = 0.75, T0 = 3.0;
+  const v_in = src.map((x) => -x * V_END);
+  // the contact on the hat: where its normal lies along the change of velocity (iterated), the ball touching it
+  let H = [-1.258, 0.442, 4.371], a1 = null, hatN = null;
+  for (let it = 0; it < 20; it++) {
+    a1 = arcT(H, hitPos, T_r);
+    const n = norm3(sub3(a1.vel(0), v_in));
+    let best = HAT_W[0], bd = -2;
+    for (const h of HAT_W) { const d = dot3(h.n, n); if (d > bd) { bd = d; best = h; } }
+    hatN = best.n; H = add3(best.p, best.n, r);
+  }
+  // the fall: along a straight line, slowing from ~350 m/s to 28 m/s, which it keeps for the last three quarters of
+  // a second (tau: seconds before the bonk); the hat takes most of that out of it
+  const speedAt = (tau) => V_END + V_HI * (1 - Math.exp(-Math.max(0, tau - T_SLOW) / KD));
+  const dBack = (tau) => { const t = Math.max(0, tau), u = Math.max(0, t - T_SLOW); return V_END * t + V_HI * (u - KD * (1 - Math.exp(-u / KD))); };
+  const a0 = { T: T0, at(t) { const d = dBack(T0 - t); return [H[0] + src[0] * d, H[1] + src[1] * d, H[2] + src[2] * d]; } };
   // off the handle: a dull bounce up and on across the table, then rolling to a stop by the sugar bowl
   const land = W(-12.0, r * 100, 12.5);
   const a2 = arc(hitPos, land, hitPos[1] + 0.035);
   const rest = W(-19.5, r * 100, 9.0);
   const r3 = roll(land, rest, 0.55, 1.6);
-  const path = chain([a1, a2, r3]);
-  const E = { in: S_in, hit: S_in + T1, land: S_in + T1 + a2.T };
+  const path = chain([a0, a1, a2, r3]);
+  const S0 = S_bonk - T0;
+  let tWin = 0; { let lo = 0, hi = T_r; for (let k = 0; k < 60; k++) { const m = (lo + hi) / 2; if (a1.at(m)[2] > 0) lo = m; else hi = m; } tWin = lo; }
+  const E = { start: S0, bonk: S_bonk, window: S_bonk + tWin, hit: S_hit, land: S_hit + a2.T, rest: S_hit + a2.T + r3.T };
   const EF = {}; for (const k in E) EF[k] = screenTime(E[k]);
-  return { r, entry, hitPos, path, E, EF, a2, land, rest };
+  return { r, hitPos, H, hatN, src, path, speedAt, T0, S0, T_r, E, EF, a0, a1, a2, r3, land, rest, entry: a1.at(tWin) };
 })();
 // the teaspoon's handle end (table cm) at tilt
 function handleEnd(tilt) {
@@ -253,17 +279,37 @@ export function tspTilt(F) {
   const v = t - T;
   return TSP.tilt1 + 0.05 * Math.exp(-v * 9) * Math.sin(v * 60);
 }
-export function golfState(F, out = { pos: [0, 0, 0], quat: new THREE.Quaternion(), visible: false }) {
-  const t = worldTime(F) - GOLF.E.in;
-  out.visible = F >= GOLF.EF.in - 0.05;
+export function golfState(F, out = { pos: [0, 0, 0], quat: new THREE.Quaternion(), visible: false, heat: 0 }) {
+  const t = worldTime(F) - GOLF.S0;
+  out.visible = t >= 0;
   if (!out.visible) return out;
-  out.pos = GOLF.path.at(Math.max(0, t));
+  out.pos = GOLF.path.at(t);
+  const q = GOLF.path.seg(t), t2 = GOLF.path.t0[2], t3 = GOLF.path.t0[3];
+  let ang;
   _ax.set(0.3, 0.2, 0.93).normalize();
-  const q = GOLF.path.seg(Math.max(0, t));
-  const ang = q.i === 0 ? t * 40 : q.i === 1 ? GOLF.path.t0[1] * 40 + q.u * 25 : GOLF.path.t0[1] * 40 + GOLF.a2.T * 25 + Math.hypot(...sub3(q.g.at(q.u), GOLF.land)) / GOLF.r;
-  if (q.i === 2) _ax.set(-(GOLF.rest[2] - GOLF.land[2]), 0, GOLF.rest[0] - GOLF.land[0]).normalize().negate();
+  if (q.i <= 1) ang = t * 30;
+  else if (q.i === 2) ang = t2 * 30 + q.u * 22;
+  else {
+    _ax.set(-(GOLF.rest[2] - GOLF.land[2]), 0, GOLF.rest[0] - GOLF.land[0]).normalize().negate();
+    ang = t2 * 30 + GOLF.a2.T * 22 + Math.hypot(...sub3(q.g.at(q.u), GOLF.land)) / GOLF.r;
+  }
   out.quat.setFromAxisAngle(_ax, ang);
+  // how hot it still is from the way down (the shell glows faintly while it is fast)
+  out.heat = q.i === 0 ? smooth(60, 240, GOLF.speedAt(GOLF.T0 - t)) : 0;
   return out;
+}
+// the golf ball's trail for the meteor ribbon (film 2's): a hot wake high up, a thin white smoke line lower down that
+// stays in the air behind it — down to the hat, back up and in through the window
+export function golfTrail(F) {
+  const S = worldTime(F), now = S - GOLF.S0;
+  if (now < 0) return null;
+  const sp = (tt) => (tt < GOLF.T0 ? GOLF.speedAt(GOLF.T0 - tt) : 7);
+  const heat = smooth(60, 240, sp(now));
+  return {
+    at: (tt) => GOLF.path.at(Math.max(0, tt)), now, tHead: now, tEnd: 1e9, flareT: -10, len: Math.min(now, 4.0),
+    width: (a, tt) => { const v = sp(tt); return 0.0035 + 0.0012 * v + Math.pow(Math.max(0, a), 0.7) * (v > 60 ? 0.6 : 0.03); },
+    drift: [0.12, 0.18, -0.05], hot: heat, smoke: 1, head: heat * 1.2, sparks: 0,
+  };
 }
 // the sugar cube (table cm in the kitchen group): in the bowl; flicked up over the rim; plop into the tea; sinks
 const CUBE_IN_TSP = [0, CUBE * 0.5 - 0.05, -TSP.bowlL * 0.52];

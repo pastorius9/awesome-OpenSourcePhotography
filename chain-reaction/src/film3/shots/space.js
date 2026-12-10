@@ -112,33 +112,44 @@ export const SHOTS_S = [
     lensS: (F, u, c) => ({ focus: dist(c.pos, [0, 12, 0]), fstop: 11 }),
     shadowS: () => ({ center: [0, 12, 0], radius: 45, depth: 400 }),
     envS: () => [8, 3, 8], nMax: 5 }),
-  // the hatch: a little door in the skirt opens; a golf ball is pushed out and floats down
+  // the hatch: a little door in the skirt opens; a golf ball is pushed out and floats off over the Moon
   siteShot({ name: 'hatch', f0: 75.0, f1: 76.9,
-    // from out past the east leg, level with the door (the steel mirrors the ground there, not the black sky): a long
-    // lens on the hatch; the door swings up, the plunger pops the ball out towards us, and it sails up and over
+    // close on the little door: it swings up, the plunger pops the ball out, and it sails straight at us — the low sun
+    // over our shoulder, the dark steel behind it — growing until it nearly fills the lens; we drift aside as it comes
     camS: (F, u) => {
       const h = [2.13, gy(2.13, -2.13) + 4.17, -2.13], b = B1(F);
-      const k = easeIO(smooth(75.8, 76.9, F));
-      const pos = lerp3([12.0, 4.95, -3.0], [11.2, 4.6, -3.5], k);
-      const target = lerp3(h, add3(b, [0, 0.02, 0]), easeIO(smooth(75.7, 76.3, F)));
-      return { pos, target, focal: lerp(135, 105, k), near: 0.1 };
+      const N = [0.7071, 0, -0.7071], SD = [0.7071, 0, 0.7071];
+      const end = [3.262 + 0.5 * N[0] + 0.22 * SD[0], 4.175, -3.376 + 0.5 * N[2] + 0.22 * SD[2]];
+      const k = easeIO(u);
+      const pos = add3(end, add3(SD.map((x) => x * lerp(0.3, 0, k)), [0, lerp(-0.06, 0, k), 0]));
+      const target = lerp3(add3(h, [0, 0.03, 0]), add3(b, [0, -0.005, 0]), easeIO(smooth(75.7, 76.55, F)) * 0.8);
+      return { pos, target, focal: lerp(72, 36, easeIO(smooth(75.85, 76.9, F))), near: 0.02 };
     },
-    lensS: (F, u, c) => ({ focus: dist(c.pos, B1(F)), fstop: 5.6 }),
-    shadowS: () => ({ center: [2.8, 4.0, -2.8], radius: 1.6, depth: 30 }),
-    envS: () => [5.0, 4.0, -3.4], nMax: 7 }),
-  // from the ground: the ball drifts down out of the black sky, and we tilt down with it to the horizon, where the
-  // Earth is; it lands, bounces up again right in front of the Earth, high and slow, rolls on and taps the first
-  // slate (the rest of the machine waits along the horizon)
+    lensS: (F, u, c) => ({ focus: dist(c.pos, F < 75.72 ? [2.13, 4.17, -2.13] : B1(F)), fstop: lerp(8, 5.6, smooth(75.8, 76.6, F)) }),
+    shadowS: () => ({ center: [2.8, 4.1, -2.9], radius: 1.4, depth: 30 }),
+    envS: () => [3.6, 4.2, -3.6], nMax: 7 }),
+  // riding down with the ball: 1.25 m behind it and a hair below, looking at the Earth — two spheres the same size in
+  // the black sky, the grey plain coming up under them; then we drop to the ground and pull back as it lands, and it
+  // bounces up again right in front of the Earth, high and slow, rolls on and taps the first slate
   siteShot({ name: 'bounce', f0: 76.9, f1: 81.5,
     camS: (F, u) => {
-      const b = B1(F), k = easeIO(smooth(78.4, 81.5, F));
-      const pos = lerp3([5.45, 0.30, -1.95], [5.75, 0.26, -2.35], k);
+      const b = B1(F);
+      const E = [0, 0.0523, -0.9986];
+      const az = lerp(-84.5, -88.5, easeIO(smooth(76.9, 78.2, F))) * Math.PI / 180, el = 1.9 * Math.PI / 180, D = 1.25;
+      const U = [Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)];
+      const ride = add3(b, U.map((x) => -x * D));
+      const tA = add3(ride, norm3(add3(U, E)).map((x) => x * D));
+      // on the ground
+      const kB = easeIO(smooth(78.4, 81.5, F));
+      const posB = lerp3([5.45, 0.30, -1.95], [5.75, 0.26, -2.35], kB);
       const t0 = [5.15, 0.24, -5.5], t1 = [6.45, 0.12, -6.95];
-      const path = lerp3(lerp3(t0, t1, easeIO(smooth(78.6, 81.3, F))), b, 0.6);
-      const target = lerp3(add3(b, [0, -0.04, 0]), path, easeIO(smooth(78.2, 78.9, F)));
-      return { pos, target, focal: lerp(46, 95, easeIO(smooth(77.4, 78.7, F))), near: 0.02 };
+      const tB = lerp3(lerp3(t0, t1, easeIO(smooth(78.6, 81.3, F))), b, 0.6);
+      const w = easeIO(smooth(77.85, 78.75, F));
+      const pos = lerp3(ride, posB, w);
+      pos[1] = Math.max(pos[1], gy(pos[0], pos[2]) + 0.2);
+      return { pos, target: lerp3(tA, tB, w), focal: lerp(72, 95, w), near: 0.02 };
     },
-    lensS: (F, u, c) => ({ focus: dist(c.pos, B1(F)), fstop: 8 }),
+    lensS: (F, u, c) => ({ focus: dist(c.pos, B1(F)) * lerp(1.12, 1, smooth(77.9, 78.8, F)), fstop: lerp(22, 8, smooth(77.9, 78.8, F)) }),
     shadowS: (F) => ({ center: lerp3([4.2, 1.6, -3.9], [5.8, 0.3, -6.2], smooth(77.2, 78.6, F)), radius: lerp(3.4, 2.2, smooth(77.2, 78.6, F)), depth: 24 }),
     envS: () => [5.5, 0.6, -5.0], nMax: 9 }),
   // the slates: twelve moon rocks on edge, each a little bigger, curving away; the last falls onto a plank

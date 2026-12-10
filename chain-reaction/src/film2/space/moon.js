@@ -9,6 +9,28 @@ export const MOON_GLSL = /* glsl */`
   vec2 craters(vec3 n, float S, float seed, float fp){
     vec3 p = n * S; vec3 c = floor(p);
     float h = 0.0, fresh = 0.0;
+#ifdef MOON_OBJ_BUMP
+    // seamless variant: a crater belongs to the one cell its foot on the sphere lies in, it reaches no further than the
+    // next cell, and all 27 neighbours are searched, so no crater can drop out across a cell boundary
+    for (int k = 0; k < 27; k++) {
+      ivec3 i0 = ivec3(c) + ivec3(k % 3, (k / 3) % 3, k / 9) - 1;
+      ivec3 ic = i0 + ivec3(int(seed));
+      float e = ih3(ic);
+      if (e > 0.85) continue;
+      vec3 cn = normalize((vec3(i0) + vec3(ih3(ic + 5), ih3(ic + 9), ih3(ic + 13))) / S);
+      if (any(notEqual(ivec3(floor(cn * S)), i0))) continue;
+      float r = (0.18 + 0.5 * pow(ih3(ic + 17), 2.0)) / S;
+      float dm = min(2.2, 0.999 / (r * S));
+      float d = length(n - cn) / r;
+      if (d > dm) continue;
+      float w = smoothstep(dm, dm * 0.8, d);
+      float bowl = d < 1.0 ? (d * d - 1.0) : 0.0;
+      float rim = exp(-(d - 1.0) * (d - 1.0) * 10.0) * 0.35;
+      float age = ih3(ic + 29);
+      h += (bowl * 0.6 + rim) * r * mix(0.5, 1.0, age) * w;
+      fresh = max(fresh, age > 0.85 ? (1.0 - smoothstep(0.8, 2.2, d)) * w : 0.0);
+    }
+#else
     for (int k = 0; k < 8; k++) {
       vec3 cc = c + vec3(float(k & 1), float((k >> 1) & 1), float((k >> 2) & 1)) - 0.5;
       ivec3 ic = ivec3(floor(cc + 0.5)) + ivec3(int(seed));
@@ -25,6 +47,7 @@ export const MOON_GLSL = /* glsl */`
       h += (bowl * 0.6 + rim) * r * mix(0.5, 1.0, age);
       fresh = max(fresh, age > 0.85 ? (1.0 - smoothstep(0.8, 2.2, d)) : 0.0);
     }
+#endif
     // filter away when smaller than a few pixels
     float vis = 1.0 - smoothstep(0.3, 1.0, fp * S * 3.0);
     return vec2(h * vis, fresh * vis);

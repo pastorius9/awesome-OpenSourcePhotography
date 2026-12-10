@@ -66,6 +66,12 @@ export function buildShip() {
   const hingeBar = sh(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, HATCH.w + 0.06, 12), frameM)); hingeBar.rotation.z = Math.PI / 2; doorPivot.add(hingeBar);
   const plunger = sh(new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.12, 12), frameM)); plunger.rotation.x = Math.PI / 2; plunger.position.set(0, 0, -0.12); hatch.add(plunger);
   plunger.position.y = 0.021;
+  // a little warm lamp along the top of the box: it flickers on as the door swings up (the ball sits in its light)
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  const lampStrip = new THREE.Mesh(new THREE.BoxGeometry(HATCH.w * 0.7, 0.012, 0.02), lampMat);
+  lampStrip.position.set(0, HATCH.h / 2 - 0.014, -0.035); hatch.add(lampStrip);
+  const lamp = new THREE.PointLight(new THREE.Color(1.0, 0.8, 0.56), 0, 1.8, 2);
+  lamp.position.set(0, HATCH.h / 2 - 0.05, -0.05); hatch.add(lamp);
   // cut the hull where the hatch is (this rocket's own copy of the ship's hull material)
   {
     const sMat = rk.hulls[1], prev = sMat.onBeforeCompile;
@@ -107,6 +113,11 @@ export function buildShip() {
         float edge = abs(dot(normalize(vN), normalize(vV)));               // face-on: bright; grazing: thin
         float core = exp(-d / 1.8) * 0.42 + exp(-d / 7.0) * 0.05;
         core *= smoothstep(uG, uG - 0.8, d);                               // it ends where it meets the ground
+        // near the ground the exhaust is all but invisible (methane and oxygen burn clear in vacuum): what shows is the
+        // dust it blows away, so the glow fades out as the ship comes down, and keeps to the axis
+        float gk = smoothstep(2.0, 16.0, uG);
+        core *= mix(0.1, 1.0, gk);
+        edge = pow(edge, mix(3.0, 1.0, gk));
         float fl = 0.85 + 0.15 * sin(d * 3.1 - uT * 70.0) * sin(d * 1.3 - uT * 41.0);
         vec3 c = mix(vec3(0.75, 0.85, 1.0), vec3(0.35, 0.45, 1.0), smoothstep(0.0, 8.0, d));
         gl_FragColor = vec4(c * core * pow(edge, 1.5) * fl * uI, 1.0);
@@ -151,6 +162,9 @@ export function buildShip() {
       // hatch
       doorPivot.rotation.x = -(st.hatch ?? 0) * 1.95;
       plunger.position.z = -0.12 + 0.13 * (st.plunger ?? 0);
+      { const t = (st.F ?? 0) - HATCH.F_open;
+        const on = t < 0.06 ? 0 : t < 0.1 ? 0.6 : t < 0.17 ? 0.08 : t < 0.21 ? 1 : t < 0.25 ? 0.35 : 1;
+        lamp.intensity = 0.045 * on; lampMat.color.setRGB(1.0, 0.82, 0.6).multiplyScalar(5 * on); }
       // engines
       const th = st.thrust ?? 0;
       glowU.uI.value = th; plumeU.uI.value = th; plumeU.uT.value = st.F ?? 0;
